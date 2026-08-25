@@ -1,0 +1,42 @@
+# --- Secrets -----------------------------------------------------------------
+# .env holds AZURE_OPENAI_API_KEY / DATABRICKS_TOKEN. Never commit it.
+# .env.example is the template and IS committed.
+.env
+.env.*
+!.env.example
+
+# --- Virtualenv --------------------------------------------------------------
+.venv/
+venv/
+ENV/
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# --- Test / tooling caches ---------------------------------------------------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Generated output --------------------------------------------------------
+# main.py writes this next to itself on every run.
+COMPARISON.md
+
+# --- Document corpora --------------------------------------------------------
+# The PDFs you compare are inputs, not source: often large, sometimes not yours
+# to redistribute. Drop the ignore below if a small corpus is worth committing.
+sample_docs/
+docs/
+
+# --- OS / editor -------------------------------------------------------------
+.DS_Store
+.idea/
+*.swp
+.vscode/*
+!.vscode/settings.json
