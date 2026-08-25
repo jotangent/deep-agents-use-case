@@ -18,6 +18,9 @@ class Renderer:
     def __init__(self, cfg: dict, out=None):
         self.on = cfg.get("show_thinking", True)
         self.limit = cfg.get("truncate", 200)
+        # A front end that paints the plan itself (app.py refreshes it in place
+        # rather than reprinting it) sets this False. last_todos still updates.
+        self.show_plan = cfg.get("show_plan", True)
         # Resolved per call, not bound at definition time — a default of
         # `sys.stdout` would capture the original stream and ignore any later
         # redirection (which is exactly what breaks under pytest's capsys).
@@ -45,12 +48,13 @@ class Renderer:
             todos = payload.get("todos")
             if todos is not None and todos != self.last_todos:
                 self.last_todos = list(todos)
-                self._p(f"\n{pad}┌ PLAN {'─' * 55}")
-                for t in todos:
-                    st = t.get("status", "pending") if isinstance(t, dict) else "pending"
-                    txt = t.get("content", "") if isinstance(t, dict) else t
-                    self._p(f"{pad}│ {MARKS.get(st, '·')} {txt}")
-                self._p(f"{pad}└{'─' * 61}\n")
+                if self.show_plan:
+                    self._p(f"\n{pad}┌ PLAN {'─' * 55}")
+                    for t in todos:
+                        st = t.get("status", "pending") if isinstance(t, dict) else "pending"
+                        txt = t.get("content", "") if isinstance(t, dict) else t
+                        self._p(f"{pad}│ {MARKS.get(st, '·')} {txt}")
+                    self._p(f"{pad}└{'─' * 61}\n")
             for path in payload.get("files") or {}:
                 verb = "updated" if path in self.seen else "created"
                 self.seen.add(path)

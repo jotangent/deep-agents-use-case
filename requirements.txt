@@ -5,6 +5,7 @@ langgraph>=1.2,<2
 pypdf>=3.17
 PyYAML>=6.0
 python-dotenv>=1.0          # reads .env at startup
+streamlit>=1.40             # app.py front end
 
 # Pick your provider (or install both).
 databricks-langchain>=0.20     # provider: databricks

@@ -9,13 +9,14 @@ where they genuinely diverge, and what none of them address.
 
 ```
 agent_config.yaml   model, prompts, subagent, limits          TUNE FREELY
-main.py             asks for your folder, runs, writes the report
+app.py              Streamlit front end                        START HERE
+main.py             the same run as a terminal script
 doc_comparer/
   config.py         load the YAML, substitute ${VAR}, validate
   corpus.py         a folder of PDFs as pages in memory, and as agent tools
   renderer.py       the live view of plan, tools and delegations
   agent.py          model, tracing, build the agent, stream a run
-tests/              18 tests, no model or workspace needed
+tests/              24 tests, no model or workspace needed
 ```
 
 ## Setup
@@ -23,8 +24,19 @@ tests/              18 tests, no model or workspace needed
 ```bash
 pip install -r requirements.txt
 cp .env.example .env        # then fill in your provider credentials
-python main.py
+streamlit run app.py
 ```
+
+Upload two or more related PDFs, review the corpus listing, and press **Compare
+documents**. While it runs you get two fixed panels — the plan, refreshed in
+place as the agent checks items off, and a scrolling activity log of tool calls
+and delegations. Neither grows the page. When the run ends the live view is
+replaced by the finished COMPARISON.md, rendered inline with a download button;
+the plan and full log stay available in expanders underneath.
+
+The terminal version is still there and behaves identically — `python main.py`
+asks for a folder and writes `COMPARISON.md` next to itself. Both drive the
+same `doc_comparer` package and the same `agent_config.yaml`.
 
 `.env` is read automatically at startup (`load_config` calls `load_dotenv`), so
 nothing needs exporting. Anything already exported in your shell wins over the
@@ -39,15 +51,9 @@ AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com
 AZURE_OPENAI_DEPLOYMENT=<your deployment name, not the model name>
 ```
 
-Put your PDFs in any folder — they should be related documents worth comparing —
-and paste the path when asked:
-
-```
-Folder with the PDFs to compare (blank to quit): ~/Documents/ai-governance
-```
-
-There are no command-line options. The agent discovers whatever PDFs are in the
-folder you give it, and writes `COMPARISON.md` next to `main.py`.
+In the app, documents arrive one of two ways: **Upload** (works anywhere,
+including a hosted deployment, where there is no user filesystem to point at)
+or **Server folder** (a path on the machine running the app, handy locally).
 
 Scanned or image-only PDFs extract as empty pages; `list_documents` reports that
 count, so you can see it in the opening listing before the run gets far.

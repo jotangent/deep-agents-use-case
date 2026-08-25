@@ -5,6 +5,9 @@
 .env.*
 !.env.example
 
+# Streamlit's own secrets store, if you ever use it instead of .env.
+.streamlit/secrets.toml
+
 # --- Virtualenv --------------------------------------------------------------
 .venv/
 venv/

@@ -9,8 +9,9 @@
 # provider: databricks | azure_openai
 model:
   provider: ${MODEL_PROVIDER:-databricks}
-  temperature: 0.1
-  max_tokens: 8192
+  # No temperature or max_tokens: left at each model's defaults. Reasoning
+  # models reject an explicit temperature, and the endpoint name does not say
+  # which you have. Pin them in doc_comparer/agent.py if you ever need to.
 
   # Used when provider is `databricks`.
   # Auth: DATABRICKS_HOST + DATABRICKS_TOKEN, or ambient inside a notebook.
@@ -22,10 +23,11 @@ model:
   azure_openai:
     deployment: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
     api_version: ${AZURE_OPENAI_API_VERSION:-2024-10-21}
-    # Optional override. The deployment name is used when it already starts
-    # with the model family (gpt-5, o1, o3, o4); set this only when it does
-    # not — e.g. a deployment called `prod-v2` that serves o3. Those families
-    # reject temperature != 1, so the name is how that gets detected.
+    # Optional. Names the model behind the deployment, which Azure otherwise
+    # never reveals — deployment names are arbitrary. Used when it starts with
+    # a known family (gpt-5, o1, o3, o4); set it explicitly for a deployment
+    # named something like `prod-v2`. Lets langchain apply model-specific
+    # request rules, and labels the model correctly in LangSmith traces.
     model: ${AZURE_OPENAI_MODEL:-}
 
 # --- Documents ---------------------------------------------------------------

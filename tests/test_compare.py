@@ -238,25 +238,29 @@ def test_thinking_can_be_switched_off(corpus, cfg, capsys):
 
 # ── azure model rules ──────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("deployment,model,expect_name,expect_temp", [
+@pytest.mark.parametrize("deployment,model,expect_name", [
     # Deployment names are arbitrary; only ones naming a known family are used.
-    ("gpt-5",      "",   "gpt-5",      False),   # the common case: no extra config
-    ("o4-mini",    "",   "o4-mini",    False),
-    ("my-prod",    "o3", "o3",         False),   # explicit AZURE_OPENAI_MODEL wins
-    ("gpt-5-chat", "",   "gpt-5-chat", True),    # in the family, but takes temperature
-    ("gpt-4o",     "",   None,         True),    # unchanged
-    ("prod-v2",    "",   None,         True),    # must not leak into request body
+    ("gpt-5",      "",   "gpt-5"),        # the common case: no extra config
+    ("o4-mini",    "",   "o4-mini"),
+    ("my-prod",    "o3", "o3"),           # explicit AZURE_OPENAI_MODEL wins
+    ("gpt-4o",     "",   None),
+    ("prod-v2",    "",   None),           # must not leak into the request body
 ])
-def test_azure_temperature_rules(deployment, model, expect_name, expect_temp):
-    """gpt-5/o-series reject temperature != 1, and Azure gives us only a
-    deployment name to infer that from. Regression guard: a run against a
-    gpt-5 deployment must not send temperature."""
-    from doc_comparer.agent import _azure_rules
+def test_azure_model_name(deployment, model, expect_name):
+    from doc_comparer.agent import _azure_model_name
 
-    named, common = _azure_rules(
-        {"deployment": deployment, "model": model},
-        {"temperature": 0.1, "max_tokens": 8192},
-    )
-    assert named.get("model") == expect_name
-    assert ("temperature" in common) is expect_temp
-    assert common["max_tokens"] == 8192          # never dropped
+    assert _azure_model_name({"deployment": deployment, "model": model}).get("model") == expect_name
+
+
+def test_no_sampling_params_are_sent(cfg, monkeypatch):
+    """temperature and max_tokens are deliberately left at model defaults —
+    an explicit temperature is rejected by reasoning models on both providers."""
+    from langchain_core.messages import HumanMessage
+    from doc_comparer.agent import make_model
+
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")
+    az = dict(cfg["model"], provider="azure_openai")
+    body = make_model(az)._get_request_payload([HumanMessage("hi")])
+    assert "temperature" not in body
+    assert "max_tokens" not in body and "max_completion_tokens" not in body
