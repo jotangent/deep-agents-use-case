@@ -3,8 +3,9 @@
 
     python main.py
 
-It asks for the folder, runs the agent, and writes COMPARISON.md next to this
-file. There are no options: everything else lives in agent_config.yaml.
+It asks for the folder, runs the flow (ingest, then the stages in `flow:`) and
+writes COMPARISON.md next to this file. There are no options: everything else
+lives in agent_config.yaml.
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from doc_comparer import Corpus, Renderer, build_agent, load_config, run, setup_langsmith
+from doc_comparer import (
+    Corpus, Renderer, build_flow, load_config, run_flow, setup_langsmith, stage_names,
+)
 
 ROOT = Path(__file__).parent.resolve()
 REPORT = ROOT / "COMPARISON.md"
@@ -54,12 +57,13 @@ def main() -> int:
     print(f"\n{'─' * 66}")
     print(f"Document Comparer · {len(corpus.docs)} documents in {corpus.folder}")
     print(f"provider  {cfg['model']['provider']}")
+    print(f"flow      {' → '.join(stage_names(cfg))}")
     print(f"tracing   {tracing}\n{'─' * 66}")
     print(corpus.listing())
 
     try:
-        agent = build_agent(cfg, corpus)
-        final = run(agent, cfg["question"], cfg.get("run") or {}, renderer)
+        flow = build_flow(cfg, corpus)
+        final = run_flow(flow, cfg["question"], cfg.get("run") or {}, renderer)
     except KeyboardInterrupt:
         return 130
     except Exception as e:  # noqa: BLE001
@@ -68,6 +72,7 @@ def main() -> int:
 
     print(f"\n{'─' * 66}\n{renderer.summary()}")
 
+    # The report comes out of parent state, where the write stage left it.
     files = final.get("files") or {}
     report = files.get("/COMPARISON.md")
     if report is None:

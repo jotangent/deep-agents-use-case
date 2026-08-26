@@ -4,11 +4,18 @@ Streamed with stream_mode=["updates","values"], subgraphs=True, which yields
 (namespace, mode, payload). The plan comes from the `todos` state key,
 scratchpad lines from `files`, and indent depth from the namespace — so
 indented lines are literally work inside a subagent's isolated context.
+
+Since the agents became nodes of a parent flow the namespace gained a level:
+ns[0] is now the stage ("compare:<uuid>"), and a subagent sits one deeper at
+("compare", "tools"). Indenting by len(ns)-1 keeps nesting reading exactly as
+it did when there was one agent at the root.
 """
 
 from __future__ import annotations
 
 import sys
+
+from .skills import is_mounted
 
 MARKS = {"pending": "○", "in_progress": "◐", "completed": "●"}
 SCRATCH = {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "delete"}
@@ -30,6 +37,7 @@ class Renderer:
         self.delegations: dict[str, str] = {}
         self.seen: set[str] = set()
         self.stats = {"tools": 0, "delegations": 0, "errors": 0}
+        self.stage: str | None = None
 
     def _p(self, s=""):
         print(s, file=self.out if self._explicit_out else sys.stdout, flush=True)
@@ -41,7 +49,12 @@ class Renderer:
     def handle(self, ns: tuple, chunk: dict):
         if not self.on or not isinstance(chunk, dict):
             return
-        pad = "  │ " * len(ns)
+        # ns[0] is "<stage>:<uuid>" — the uuid changes per invocation, so the
+        # banner keys on the stage name alone and fires once per stage.
+        if ns and (stage := ns[0].split(":")[0]) != self.stage:
+            self.stage = stage
+            self._p(f"\n━━ {stage.upper()} {'━' * max(60 - len(stage), 3)}")
+        pad = "  │ " * max(len(ns) - 1, 0)
         for payload in chunk.values():
             if not isinstance(payload, dict):
                 continue
@@ -56,6 +69,8 @@ class Renderer:
                         self._p(f"{pad}│ {MARKS.get(st, '·')} {txt}")
                     self._p(f"{pad}└{'─' * 61}\n")
             for path in payload.get("files") or {}:
+                if is_mounted(path):
+                    continue  # a mounted skill is an input, not the agent's work
                 verb = "updated" if path in self.seen else "created"
                 self.seen.add(path)
                 self._p(f"{pad}  ▤ scratchpad {verb} {path}")

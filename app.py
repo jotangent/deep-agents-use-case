@@ -2,7 +2,7 @@
 
     streamlit run app.py
 
-Same agent, same agent_config.yaml, same doc_comparer package as main.py. The
+Same flow, same agent_config.yaml, same doc_comparer package as main.py. The
 only thing that changes is where the run is watched: Renderer already accepts
 any file-like `out`, so the live plan/tool/delegation view is reused verbatim
 rather than reimplemented for the browser.
@@ -19,7 +19,9 @@ from pathlib import Path
 
 import streamlit as st
 
-from doc_comparer import Corpus, Renderer, build_agent, load_config, run, setup_langsmith
+from doc_comparer import (
+    Corpus, Renderer, build_flow, load_config, run_flow, setup_langsmith, stage_names,
+)
 from doc_comparer.renderer import MARKS
 
 REPORT_NAME = "/COMPARISON.md"
@@ -32,17 +34,20 @@ class LiveView(Renderer):
 
     The plan is painted from `last_todos` into its own slot, so it refreshes in
     place rather than a fresh PLAN box being appended on every change — that is
-    why Renderer is told show_plan=False. Activity keeps only the last `tail`
-    lines, inside a fixed-height scroll box, so the page never grows.
+    why Renderer is told show_plan=False. Each stage plans its own work, so the
+    plan slot is captioned with the stage it belongs to. Activity keeps only
+    the last `tail` lines, inside a fixed-height scroll box, so the page never
+    grows.
 
     Repaints are throttled: a fast run emits lines quicker than the browser can
     usefully repaint, and painting per line makes the whole run crawl.
     """
 
-    def __init__(self, cfg: dict, plan_slot, log_slot, tail: int = 60,
-                 interval: float = 0.2):
+    def __init__(self, cfg: dict, stage_slot, plan_slot, log_slot, stages: dict,
+                 tail: int = 60, interval: float = 0.2):
         super().__init__({**cfg, "show_plan": False}, out=self)
-        self.plan_slot, self.log_slot = plan_slot, log_slot
+        self.stage_slot, self.plan_slot, self.log_slot = stage_slot, plan_slot, log_slot
+        self.stages = stages
         self.tail, self.interval = tail, interval
         self.lines: list[str] = []
         self._buf = ""
@@ -68,12 +73,29 @@ class LiveView(Renderer):
 
     def paint(self) -> None:
         self._last = time.monotonic()
+        self.stage_slot.markdown(stage_markdown(self.stage, self.stages))
         self.plan_slot.markdown(plan_markdown(self.last_todos))
         self.log_slot.code("\n".join(self.lines) or "waiting…", language="text")
 
     @property
     def text(self) -> str:
         return "\n".join(self.lines)
+
+
+def stage_labels(cfg: dict) -> dict[str, str]:
+    """Node name -> breadcrumb label, numbered, straight off `flow:`.
+
+    Derived rather than hardcoded so adding a stage to agent_config.yaml shows
+    up here without touching this file.
+    """
+    return {name: f"{i} · {name.replace('-', ' ').title()}"
+            for i, name in enumerate(stage_names(cfg), 1)}
+
+
+def stage_markdown(stage: str | None, stages: dict[str, str]) -> str:
+    """Which stage of the flow the run is in, as a breadcrumb."""
+    now = stages.get(stage or "", "starting…")
+    return " → ".join(f"**{s}**" if s == now else s for s in stages.values())
 
 
 def plan_markdown(todos) -> str:
@@ -158,6 +180,19 @@ with st.sidebar:
     st.subheader("Tracing")
     st.write(setup_langsmith(cfg["langsmith"]))
 
+    # Read straight off the config, so a stage or a skill added to
+    # agent_config.yaml appears here with no change to this file.
+    st.subheader("Flow")
+    st.write(" → ".join(stage_names(cfg)))
+    for role in cfg["flow"]:
+        agent = cfg["agents"][role]
+        bits = [f"**{role}**"]
+        if agent["subagents"]:
+            bits.append("delegates to " + ", ".join(f"`{s}`" for s in agent["subagents"]))
+        if agent["skills"]:
+            bits.append("skills " + ", ".join(f"`{s}`" for s in agent["skills"]))
+        st.caption(" · ".join(bits))
+
 # -- documents ---------------------------------------------------------------
 
 st.subheader("1 · Documents")
@@ -223,6 +258,8 @@ if go and corpus:
     # transcript you have to scroll past.
     live = st.empty()
     with live.container():
+        st.caption("Stage")
+        stage_slot = st.empty()
         st.caption("Plan")
         plan_slot = st.empty()
         st.caption("Activity")
@@ -231,13 +268,13 @@ if go and corpus:
 
     view = LiveView(
         {"show_thinking": show_thinking, "truncate": (cfg.get("run") or {}).get("truncate", 200)},
-        plan_slot, log_slot,
+        stage_slot, plan_slot, log_slot, stage_labels(cfg),
     )
     started = time.monotonic()
     try:
         with st.spinner("Running — this takes a few minutes for a real corpus…"):
-            agent = build_agent(cfg, corpus)
-            final = run(agent, question, {"recursion_limit": int(recursion_limit)}, view)
+            flow = build_flow(cfg, corpus)
+            final = run_flow(flow, question, {"recursion_limit": int(recursion_limit)}, view)
     except Exception as e:  # noqa: BLE001
         view.paint()
         st.error(f"**Run failed** — {type(e).__name__}\n\n{e}")
@@ -254,6 +291,7 @@ if go and corpus:
     st.session_state.update(
         elapsed=time.monotonic() - started, summary=view.summary(),
         report=text, paths=paths, log=view.text, plan=view.last_todos, saved=saved,
+        stages=final.get("stage_notes") or [],
     )
 
 # -- result ------------------------------------------------------------------
@@ -281,7 +319,10 @@ if "summary" in st.session_state:
         if st.session_state.get("saved"):
             st.caption(f"Also written to `{st.session_state['saved']}`")
 
-    with st.expander("Plan"):
+    with st.expander("Stages"):
+        for note in st.session_state.get("stages") or []:
+            st.write(note)
+    with st.expander("Plan (last stage)"):
         st.markdown(plan_markdown(st.session_state.get("plan")))
     with st.expander("Activity log"):
         st.code(st.session_state.get("log") or "(nothing)", language="text")
