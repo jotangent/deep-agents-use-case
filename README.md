@@ -5,12 +5,13 @@ standards, guidance, papers — and writes a comparison report: where they agree
 where they genuinely diverge, and what none of them address.
 
 **Behaviour is data; mechanism is code.** `agent_config.yaml` and `skills/` say
-what the agents do; the `doc_comparer` package says how any agents run. No
-module in the package names a stage, a skill or a prompt — the one exception is
-`config.py`, which knows the role name it lifts a pre-graph config into.
+what the agents do; the `doc_comparer` package says how they run. The one thing
+the package does name is the graph itself: `flow.py` wires the stages by hand,
+so the shape of the run is readable in one place. Everything inside a stage —
+prompts, skills, subagents, the reads/writes contract — is still config.
 
 ```
-agent_config.yaml   flow, per-stage prompts, subagents, skills, limits  TUNE FREELY
+agent_config.yaml   per-stage prompts, subagents, skills, limits       TUNE FREELY
 skills/             SKILL.md procedures, granted per agent               TUNE FREELY
 app.py              Streamlit front end                                  START HERE
 main.py             the same run as a terminal script
@@ -21,15 +22,16 @@ doc_comparer/
   skills.py         the SKILL.md library, mounted per agent
   renderer.py       the live view of stages, plans, tools and delegations
   agent.py          model, tracing, build one agent by role, stream a graph
-  flow.py           the parent graph: ingest, then `flow:` in order
-tests/              68 tests, no model or workspace
+  flow.py           the parent graph, wired by hand: ingest → comparer → writer
+tests/              67 tests, no model or workspace
 ARCHITECTURE.md     every file, in detail
 ```
 
 ## The flow
 
 Deep agents run as nodes of a parent `StateGraph`, checkpointed in memory. The
-stages come from `flow:` in the YAML — `flow.py` names none of them:
+graph is written out in `build_flow()` in `flow.py`; each stage's behaviour
+comes from its entry in `agents:`:
 
 ```
 ingest ──▶ comparer ──▶ writer
@@ -46,9 +48,10 @@ ingest ──▶ comparer ──▶ writer
 `python mermaid.py --png` draws the same thing as a picture (`flow.png`);
 plain `python mermaid.py` writes the Mermaid source (`flow.mmd`), which renders
 in a ` ```mermaid ` fence on GitHub, on mermaid.live, or in a VS Code preview.
-`ARCHITECTURE.md` embeds it. Either way it is generated from the config, so it
-cannot drift from it — the `--png`/`--svg` path shells out to mermaid-cli and
-needs Node (`mmdc` if installed, otherwise `npx`); the `.mmd` path needs nothing.
+`ARCHITECTURE.md` embeds it. Either way it is generated from `STAGES` and the
+config, so it cannot drift from them — the `--png`/`--svg` path shells out to
+mermaid-cli and needs Node (`mmdc` if installed, otherwise `npx`); the `.mmd`
+path needs nothing.
 
 The scratchpad (`files`) is the handoff, never the message list: each stage is
 invoked with a fresh conversation plus the files its `reads` globs select, and
@@ -138,26 +141,43 @@ config loads, not minutes into a paid run.
 
 ## Adding a stage
 
-Define the agent, name it in `flow:`, done:
+Two steps. First, define what the agent is, in `agent_config.yaml`:
 
 ```yaml
-flow: [comparer, writer, reviewer]
-
 agents:
   reviewer:
     reads:  ["/COMPARISON.md", "/handoff.md"]
     writes: ["/REVIEW.md"]
     report: /REVIEW.md
     skills: [evidence-citations]
+    subagents: []
     system_prompt: |
       You check the report's citations against the sources.
     task_prompt: |
       Review /COMPARISON.md and write /REVIEW.md.
 ```
 
-No Python changes: the graph, the live view's breadcrumb, the terminal banner
-and the Mermaid diagram all read the stage list off the config. There is a test
-that does exactly this and runs the three-stage flow end to end.
+Then wire it into the graph, in `doc_comparer/flow.py` — a node, an edge, and
+the name in `STAGES` so the breadcrumb, the banner and the diagram list it:
+
+```python
+STAGES = ["comparer", "writer", "reviewer"]
+
+# ...in build_flow():
+    g.add_node("reviewer", stage("reviewer"))
+    g.add_edge("writer", "reviewer")
+    g.add_edge("reviewer", END)     # was: g.add_edge("writer", END)
+```
+
+Nothing else changes: `deep_node` is generic, so the new stage gets the same
+fresh conversation, reads/writes contract, skill mounting and checkpointing as
+the other two. There is a test that builds exactly this three-stage graph and
+runs it end to end.
+
+Writing the graph out by hand rather than looping over a config list is
+deliberate. A stage that has to fan out, loop, or branch on what the last one
+produced is an edge you add here, not a shape you have to invent config syntax
+for.
 
 ## Your three requirements
 
@@ -182,23 +202,26 @@ Subagent runs nest automatically under the parent trace. Enabled without a key
 
 ### 2. YAML-defined agents and subagents
 
-`agent_config.yaml` holds a `flow:` list and an `agents:` map keyed by role —
-`comparer` and `writer` — each with its own `system_prompt`, `task_prompt`,
-`reads`/`writes` globs, `skills:`, an optional `model:` override, and the
-subagents it draws from the shared `subagents:` pool (`name`, `description`,
-`system_prompt`, `skills`). Plus the `question` the run starts from and every
-limit. `doc_comparer/config.py` only reads it. To change how a stage behaves —
-phases, report shape, how aggressively it delegates — edit the YAML.
+`agent_config.yaml` holds an `agents:` map keyed by role — `comparer` and
+`writer` — each with its own `system_prompt`, `task_prompt`, `reads`/`writes`
+globs, `skills:`, an optional `model:` override, and its own `subagents:` list
+(`name`, `description`, `system_prompt`, `skills`). Plus the `question` the run
+starts from and every limit. `doc_comparer/config.py` only reads it. To change
+how a stage behaves — phases, report shape, how aggressively it delegates —
+edit the YAML.
 
-Adding a subagent is appending to the pool and naming it in an agent's
-`subagents:` list. It shows up on that agent's `task` tool automatically.
+**Subagents belong to one agent.** They are written inline under the agent that
+spawns them, not in a shared pool other agents can draw from, so reading a
+stage's entry tells you everything it can delegate to. Adding one is appending
+to that agent's `subagents:` list; it shows up on that agent's `task` tool
+automatically. Two agents that want the same helper each declare it.
 
 A per-agent `model:` override merges over the top-level `model:` block, so a
 stage names only the keys it wants to change.
 
 Configs in the old single-agent shape (one top-level `system_prompt`, a flat
 `subagents:` list) still load — `_normalize()` lifts them into a single
-`comparer`.
+`comparer` that owns those subagents.
 
 ### 3. Databricks or Azure OpenAI
 
@@ -281,11 +304,11 @@ The corpus tests read PDFs from a `docs/` folder next to `main.py` and skip if
 it's empty — drop a couple of PDFs there if you want them to run. Everything
 else needs no model, workspace or network.
 
-**Verified** — 68 tests: config validation and env substitution, both provider
+**Verified** — 67 tests: config validation and env substitution, both provider
 branches configured, PDF extraction with page-accurate citations, truncation
 messages, name resolution, tools returning errors as text rather than raising,
 the reads/writes stage contract, **resuming a failed write stage without
-re-running compare**, **adding a third stage in config alone**, the skills
+re-running compare**, **a third stage added as a node and an edge**, the skills
 library and its per-owner scoping — including capturing the real system prompt
 to prove a subagent's skills are not the parent's — and **end-to-end runs of the
 real graph** with a scripted model: real deepagents middleware, real LangGraph,

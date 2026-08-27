@@ -68,11 +68,13 @@ def call(name: str, args: dict, id_: str) -> AIMessage:
 def test_shipped_config_parses(cfg):
     assert cfg["model"]["provider"] in ("databricks", "azure_openai")
     # The single top-level system_prompt became one prompt per stage when the
-    # agents moved into the graph; `subagents:` is now a pool they draw from.
+    # agents moved into the graph; subagents hang off the agent that spawns them.
     assert cfg["agents"]["comparer"]["system_prompt"].strip()
-    assert [s["name"] for s in cfg["subagents"]] == ["doc-analyst"]
-    for sub in cfg["subagents"]:
+    subs = cfg["agents"]["comparer"]["subagents"]
+    assert [s["name"] for s in subs] == ["doc-analyst"]
+    for sub in subs:
         assert sub["description"].strip() and sub["system_prompt"].strip()
+    assert cfg["agents"]["writer"]["subagents"] == []
 
 
 def test_both_providers_are_configured(cfg):

@@ -1,4 +1,4 @@
-"""The parent graph: ingest, then one node per stage in `flow:`.
+"""The parent graph: ingest, then one node per stage, wired by hand.
 
 Each deep agent is a node. The handoff between them is the `files` scratchpad,
 never the message list: every stage is invoked with a FRESH conversation plus
@@ -6,10 +6,11 @@ the files its `reads` globs select, which is what deepagents already does for
 its own subagents. Stage boundaries are checkpointed, so a failed later stage
 resumes without re-reading the PDFs.
 
-Nothing here names a stage. `ingest` is built in — it is the one node that is
-mechanism rather than behaviour — and everything after it comes from `flow:` in
-agent_config.yaml, in order. Adding a stage is an entry in `agents:` with its
-reads/writes globs and its name in `flow:`; this file does not change.
+The graph is written out in `build_flow` rather than read off the config, so
+the shape lives in one readable place and a branch or a loop is an edit here
+rather than a new config feature. `ingest` is built in — it is the one node
+that is mechanism rather than behaviour. Adding a stage is an entry in
+`agents:` in agent_config.yaml plus a node and an edge below.
 """
 
 from __future__ import annotations
@@ -106,14 +107,19 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
     return node
 
 
-def stage_names(cfg: dict) -> list[str]:
+# The stages, in the order build_flow wires them. `ingest` is not here: it is
+# built in, and has no entry in `agents:`. Keep this in step with build_flow.
+STAGES = ["comparer", "writer"]
+
+
+def stage_names() -> list[str]:
     """Every node of the parent graph, in order — what a front end labels."""
-    return ["ingest", *cfg["flow"]]
+    return ["ingest", *STAGES]
 
 
 def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
                checkpointer=None, library: dict[str, Skill] | None = None):
-    """Compile the parent graph: ingest, then `flow:` in order, then END.
+    """Compile the parent graph: START -> ingest -> comparer -> writer -> END.
 
     The checkpointer goes on the parent ONLY — each agent inherits it as a
     subgraph, and passing one to create_deep_agent too would open a second
@@ -121,24 +127,27 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     provider; `checkpointer` is injectable so a run can resume across builds;
     `library` is injectable so a test can mount skills from a tmp folder.
 
-    The graph is linear on purpose. A stage that should fan out or loop is a
-    branch to add here, not a shape to guess at in advance — but the node
-    building, the reads/writes contract and the skill mounting are already
-    per-role, so adding one is an edge, not a rewrite.
+    The graph is linear on purpose, and spelled out below. A stage that should
+    fan out or loop is a branch to add here — the node building, the
+    reads/writes contract and the skill mounting are already per-role, so it is
+    an edge and a node, not a rewrite.
     """
     models = models or {}
+
+    def stage(role: str):
+        return deep_node(role, cfg, corpus=corpus,
+                         model=models.get(role), library=library)
+
     g = StateGraph(FlowState)
     g.add_node("ingest", ingest_node(corpus))
+    g.add_node("comparer", stage("comparer"))
+    g.add_node("writer", stage("writer"))
+
     g.add_edge(START, "ingest")
+    g.add_edge("ingest", "comparer")
+    g.add_edge("comparer", "writer")
+    g.add_edge("writer", END)
 
-    previous = "ingest"
-    for role in cfg["flow"]:
-        g.add_node(role, deep_node(role, cfg, corpus=corpus,
-                                   model=models.get(role), library=library))
-        g.add_edge(previous, role)
-        previous = role
-
-    g.add_edge(previous, END)
     return g.compile(checkpointer=checkpointer or MemorySaver())
 
 

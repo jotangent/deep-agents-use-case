@@ -172,8 +172,8 @@ def test_shipped_config_only_names_skills_that_exist(cfg, library):
     for role, agent in cfg["agents"].items():
         assert agent["skills"], f"{role} has no skills — check agent_config.yaml"
         resolve(agent["skills"], library)
-    for sub in cfg["subagents"]:
-        resolve(sub["skills"], library)
+        for sub in agent["subagents"]:
+            resolve(sub["skills"], library)
 
 
 def test_unknown_skill_on_an_agent_is_rejected_at_load(library):
@@ -184,21 +184,25 @@ def test_unknown_skill_on_an_agent_is_rejected_at_load(library):
 
 
 def test_unknown_skill_on_a_subagent_is_rejected_at_load(library):
-    with pytest.raises(ValueError, match=r"subagents\.helper: unknown skill"):
+    with pytest.raises(ValueError,
+                       match=r"agents\.comparer\.subagents\.helper: unknown skill"):
         _normalize({"model": {"provider": "databricks"}, "question": "q",
-                    "subagents": [{"name": "helper", "description": "d",
-                                   "system_prompt": "s", "skills": ["nope"]}],
-                    "agents": {"comparer": {"system_prompt": "s", "task_prompt": "t"}}},
+                    "agents": {"comparer": {
+                        "system_prompt": "s", "task_prompt": "t",
+                        "subagents": [{"name": "helper", "description": "d",
+                                       "system_prompt": "s", "skills": ["nope"]}]}}},
                    library)
 
 
 def test_skills_default_to_empty(library):
     cfg = _normalize({"model": {"provider": "databricks"}, "question": "q",
-                      "subagents": [{"name": "helper", "description": "d", "system_prompt": "s"}],
-                      "agents": {"comparer": {"system_prompt": "s", "task_prompt": "t"}}},
+                      "agents": {"comparer": {
+                          "system_prompt": "s", "task_prompt": "t",
+                          "subagents": [{"name": "helper", "description": "d",
+                                         "system_prompt": "s"}]}}},
                      library)
     assert cfg["agents"]["comparer"]["skills"] == []
-    assert cfg["subagents"][0]["skills"] == []
+    assert cfg["agents"]["comparer"]["subagents"][0]["skills"] == []
 
 
 def test_load_config_reads_skills_from_the_given_folder(tmp_path):
@@ -208,7 +212,7 @@ def test_load_config_reads_skills_from_the_given_folder(tmp_path):
     raw = yaml.safe_load((ROOT / "agent_config.yaml").read_text(encoding="utf-8"))
     raw["agents"]["writer"]["skills"] = ["tmp-skill"]
     raw["agents"]["comparer"]["skills"] = []
-    raw["subagents"][0]["skills"] = []
+    raw["agents"]["comparer"]["subagents"][0]["skills"] = []
     path = tmp_path / "c.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 

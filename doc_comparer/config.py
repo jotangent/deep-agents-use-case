@@ -21,15 +21,18 @@ _ENV = re.compile(r"\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}")
 def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
     """Fill in defaults, validate the cross-references, and lift old configs.
 
-    Three things are checked here rather than at run time, because all of them
-    are typos that would otherwise surface minutes into a paid run: an agent
-    naming a subagent that is not in the pool, anyone naming a skill that is not
-    in the library, and `flow:` naming a stage that is not in `agents:`.
+    Names are checked here rather than at run time, because a typo would
+    otherwise surface minutes into a paid run: a subagent missing a required
+    key, or anyone naming a skill that is not in the library.
 
     The lift: a config from before the graph had one top-level `system_prompt`
     and a flat `subagents:` list. That is one agent doing every phase, so it
-    becomes a single `comparer` that starts with an empty scratchpad and may
-    write anything. Configs that already have an `agents:` map are left alone.
+    becomes a single `comparer` that starts with an empty scratchpad, may write
+    anything, and owns those subagents. Configs that already have an `agents:`
+    map are left alone.
+
+    The stages themselves are NOT declared here — `doc_comparer/flow.py` wires
+    the graph by hand. This map only says what each stage is.
     """
     library = load_library() if library is None else library
 
@@ -39,17 +42,9 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
             "task_prompt": cfg.get("question", ""),
             "reads": [],
             "writes": ["/*"],
-            "subagents": [s["name"] for s in cfg.get("subagents") or []],
+            "subagents": cfg.get("subagents") or [],
         }}
 
-    for sub in cfg.get("subagents") or []:
-        sub.setdefault("skills", [])
-        try:
-            resolve(sub["skills"], library)
-        except ValueError as e:
-            raise ValueError(f"subagents.{sub.get('name', '?')}: {e}") from e
-
-    pool = {s["name"] for s in cfg.get("subagents") or []}
     for role, a in cfg["agents"].items():
         missing = [k for k in ("system_prompt", "task_prompt") if not a.get(k)]
         if missing:
@@ -61,22 +56,23 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
         # Per-agent model overrides fall back to the top-level model block, so
         # an agent only names the keys it wants to change.
         a["model"] = {**cfg["model"], **(a.get("model") or {})}
-        for name in a["subagents"]:
-            if name not in pool:
-                raise ValueError(f"agents.{role} references unknown subagent: {name}")
+        # Subagents belong to the agent that spawns them — no shared pool.
+        for i, sub in enumerate(a["subagents"]):
+            missing = [k for k in ("name", "description", "system_prompt")
+                       if not sub.get(k)]
+            if missing:
+                raise ValueError(f"agents.{role}.subagents[{i}] missing: "
+                                 f"{', '.join(missing)}")
+            sub.setdefault("skills", [])
+            try:
+                resolve(sub["skills"], library)
+            except ValueError as e:
+                raise ValueError(f"agents.{role}.subagents.{sub['name']}: {e}") from e
         try:
             resolve(a["skills"], library)
         except ValueError as e:
             raise ValueError(f"agents.{role}: {e}") from e
 
-    # `flow:` is the order the stages run in. Left out, every agent runs once in
-    # the order it is declared — which is what you want while there is one
-    # obvious pipeline, and what you outgrow the moment there is not.
-    cfg["flow"] = [str(r) for r in (cfg.get("flow") or list(cfg["agents"]))]
-    for role in cfg["flow"]:
-        if role not in cfg["agents"]:
-            raise ValueError(f"flow references unknown agent: {role}. "
-                             f"Defined: {', '.join(cfg['agents'])}")
     return cfg
 
 
@@ -109,10 +105,6 @@ def load_config(path: str | Path = CONFIG_PATH,
     provider = cfg["model"].get("provider")
     if provider not in ("databricks", "azure_openai"):
         raise ValueError(f"model.provider must be 'databricks' or 'azure_openai', got {provider!r}")
-    for i, sa in enumerate(cfg.get("subagents") or []):
-        missing = [k for k in ("name", "description", "system_prompt") if not sa.get(k)]
-        if missing:
-            raise ValueError(f"subagents[{i}] missing: {', '.join(missing)}")
     ls = cfg.setdefault("langsmith", {})
     ls["enabled"] = str(ls.get("enabled", False)).lower() in ("1", "true", "yes", "on")
     return _normalize(cfg, load_library(skills_dir))

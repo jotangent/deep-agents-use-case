@@ -82,12 +82,11 @@ def skill_files(cfg: dict, role: str | None = None,
     inheriting the files does not mean inheriting the grant.
     """
     library = load_library() if library is None else library
-    role = role or cfg["flow"][0]
+    role = role or next(iter(cfg["agents"]))
     a = cfg["agents"][role]
-    pool = {s["name"]: s for s in cfg.get("subagents") or []}
     owned = {role: resolve(a.get("skills") or [], library)}
-    for name in a["subagents"]:
-        owned[name] = resolve(pool[name].get("skills") or [], library)
+    for sub in a["subagents"]:
+        owned[sub["name"]] = resolve(sub.get("skills") or [], library)
     return mount({o: s for o, s in owned.items() if s})
 
 
@@ -95,18 +94,19 @@ def build_agent(cfg: dict, corpus: Corpus, model=None, role: str | None = None,
                 library: dict[str, Skill] | None = None):
     """Assemble one deep agent by role. `model` is injectable so tests need no
     provider; `role` picks its prompt, its model override, its subagents and its
-    skills out of the `agents:` map, and defaults to the first stage of the flow
-    rather than to any name written down here.
+    skills out of the `agents:` map, and defaults to the first agent declared
+    there rather than to any name written down here.
 
     TodoListMiddleware supplies write_todos — it is OPT-IN in deepagents 0.7.x.
     A bare create_deep_agent() gives you the filesystem tools and `task` but NOT
     write_todos, and without it there is no plan to render. Each agent plans its
     own stage; the graph is the plan across stages.
 
-    Subagents deliberately get no `tools` key: omitting it makes them inherit
-    the parent's tools, including the scratchpad they need to write notes to.
-    Their `skills:` list of names is swapped for the one source path that holds
-    them — that is the shape deepagents' SubAgent spec expects.
+    Subagents are declared inline under the agent that spawns them, and belong
+    to it alone. They deliberately get no `tools` key: omitting it makes them
+    inherit the parent's tools, including the scratchpad they need to write
+    notes to. Their `skills:` list of names is swapped for the one source path
+    that holds them — that is the shape deepagents' SubAgent spec expects.
 
     Skills only appear in the prompt if the matching files are in state, so an
     agent built here must be invoked with `skill_files(cfg, role)` merged into
@@ -118,15 +118,14 @@ def build_agent(cfg: dict, corpus: Corpus, model=None, role: str | None = None,
     from deepagents import create_deep_agent
     from langchain.agents.middleware import TodoListMiddleware
 
-    role = role or cfg["flow"][0]
+    role = role or next(iter(cfg["agents"]))
     a = cfg["agents"][role]
-    pool = {s["name"]: s for s in cfg.get("subagents") or []}
 
     subagents = []
-    for name in a["subagents"]:
-        spec = dict(pool[name])
+    for sub in a["subagents"]:
+        spec = dict(sub)
         if spec.pop("skills", None):
-            spec["skills"] = [source_path(name)]
+            spec["skills"] = [source_path(spec["name"])]
         subagents.append(spec)
 
     header = ("# This run\nCorpus:\n" +

@@ -20,7 +20,8 @@ from pathlib import Path
 import streamlit as st
 
 from doc_comparer import (
-    Corpus, Renderer, build_flow, load_config, run_flow, setup_langsmith, stage_names,
+    STAGES, Corpus, Renderer, build_flow, load_config, run_flow, setup_langsmith,
+    stage_names,
 )
 from doc_comparer.renderer import MARKS
 
@@ -82,14 +83,10 @@ class LiveView(Renderer):
         return "\n".join(self.lines)
 
 
-def stage_labels(cfg: dict) -> dict[str, str]:
-    """Node name -> breadcrumb label, numbered, straight off `flow:`.
-
-    Derived rather than hardcoded so adding a stage to agent_config.yaml shows
-    up here without touching this file.
-    """
+def stage_labels() -> dict[str, str]:
+    """Node name -> breadcrumb label, numbered, off the graph's stage list."""
     return {name: f"{i} · {name.replace('-', ' ').title()}"
-            for i, name in enumerate(stage_names(cfg), 1)}
+            for i, name in enumerate(stage_names(), 1)}
 
 
 def stage_markdown(stage: str | None, stages: dict[str, str]) -> str:
@@ -180,15 +177,16 @@ with st.sidebar:
     st.subheader("Tracing")
     st.write(setup_langsmith(cfg["langsmith"]))
 
-    # Read straight off the config, so a stage or a skill added to
-    # agent_config.yaml appears here with no change to this file.
+    # The stage list comes from flow.py, the rest from the config, so a skill
+    # or a subagent added to agent_config.yaml appears here unchanged.
     st.subheader("Flow")
-    st.write(" → ".join(stage_names(cfg)))
-    for role in cfg["flow"]:
+    st.write(" → ".join(stage_names()))
+    for role in STAGES:
         agent = cfg["agents"][role]
         bits = [f"**{role}**"]
         if agent["subagents"]:
-            bits.append("delegates to " + ", ".join(f"`{s}`" for s in agent["subagents"]))
+            bits.append("delegates to "
+                        + ", ".join(f"`{s['name']}`" for s in agent["subagents"]))
         if agent["skills"]:
             bits.append("skills " + ", ".join(f"`{s}`" for s in agent["skills"]))
         st.caption(" · ".join(bits))
@@ -268,7 +266,7 @@ if go and corpus:
 
     view = LiveView(
         {"show_thinking": show_thinking, "truncate": (cfg.get("run") or {}).get("truncate", 200)},
-        stage_slot, plan_slot, log_slot, stage_labels(cfg),
+        stage_slot, plan_slot, log_slot, stage_labels(),
     )
     started = time.monotonic()
     try:

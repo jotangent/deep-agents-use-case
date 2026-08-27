@@ -3,7 +3,7 @@
 
     python main.py
 
-It asks for the folder, runs the flow (ingest, then the stages in `flow:`) and
+It asks for the folder, runs the flow (ingest, comparer, writer) and
 writes COMPARISON.md next to this file. There are no options: everything else
 lives in agent_config.yaml.
 """
@@ -57,7 +57,7 @@ def main() -> int:
     print(f"\n{'─' * 66}")
     print(f"Document Comparer · {len(corpus.docs)} documents in {corpus.folder}")
     print(f"provider  {cfg['model']['provider']}")
-    print(f"flow      {' → '.join(stage_names(cfg))}")
+    print(f"flow      {' → '.join(stage_names())}")
     print(f"tracing   {tracing}\n{'─' * 66}")
     print(corpus.listing())
 

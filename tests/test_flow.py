@@ -14,11 +14,14 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
 
 from doc_comparer import (
-    Corpus, Renderer, build_flow, file_merge, load_config, run_flow, select, stage_names,
+    Corpus, FlowState, Renderer, build_flow, file_merge, load_config, run_flow, select,
+    stage_names,
 )
 from doc_comparer.config import _normalize
+from doc_comparer.flow import deep_node, ingest_node
 
 from test_compare import Scripted, call
 
@@ -144,7 +147,7 @@ def test_normalize_lifts_the_old_single_agent_shape():
     a = _normalize(old)["agents"]["comparer"]
     assert a["system_prompt"] == "you are one agent"
     assert a["task_prompt"] == "compare them"
-    assert a["subagents"] == ["doc-analyst"]
+    assert [s["name"] for s in a["subagents"]] == ["doc-analyst"]
     assert a["model"]["provider"] == "databricks"
 
 
@@ -164,56 +167,58 @@ def test_per_agent_model_override_falls_back_to_the_top_level_block():
     assert cfg["agents"]["writer"]["model"]["databricks"]["endpoint"] == "shared-ep"
 
 
-def test_unknown_subagent_reference_is_rejected():
-    with pytest.raises(ValueError, match="unknown subagent"):
+def test_a_subagent_missing_a_required_key_is_rejected():
+    with pytest.raises(ValueError, match=r"agents\.comparer\.subagents\[0\] missing"):
         _normalize({"model": {"provider": "databricks"}, "question": "q",
                     "agents": {"comparer": {"system_prompt": "s", "task_prompt": "t",
-                                            "subagents": ["nope"]}}})
+                                            "subagents": [{"name": "helper"}]}}})
 
 
-# ── the flow is what the config says, not what this package says ───────────
-
-def test_stage_names_are_the_graphs_nodes(cfg):
-    assert cfg["flow"] == ["comparer", "writer"]
-    assert stage_names(cfg) == ["ingest", "comparer", "writer"]
-
-
-def test_flow_defaults_to_every_agent_in_declaration_order():
-    cfg = _normalize({"model": {"provider": "databricks"}, "question": "q",
-                      "agents": {"first": {"system_prompt": "s", "task_prompt": "t"},
-                                 "second": {"system_prompt": "s", "task_prompt": "t"}}})
-    assert cfg["flow"] == ["first", "second"]
+def test_subagents_belong_to_one_agent_not_a_shared_pool(cfg):
+    """Each agent carries its own specs inline, so nothing is drawn by name from
+    a pool and the writer cannot reach the comparer's analyst."""
+    assert [s["name"] for s in cfg["agents"]["comparer"]["subagents"]] == ["doc-analyst"]
+    assert cfg["agents"]["writer"]["subagents"] == []
+    assert "subagents" not in cfg
 
 
-def test_flow_naming_an_undefined_agent_is_rejected():
-    with pytest.raises(ValueError, match="flow references unknown agent: reviewer"):
-        _normalize({"model": {"provider": "databricks"}, "question": "q",
-                    "flow": ["comparer", "reviewer"],
-                    "agents": {"comparer": {"system_prompt": "s", "task_prompt": "t"}}})
+# ── the graph is what flow.py wires, not what the config says ──────────────
+
+def test_stage_names_are_the_graphs_nodes(corpus, cfg):
+    assert stage_names() == ["ingest", "comparer", "writer"]
+    nodes = build_flow(cfg, corpus, models=models()).get_graph().nodes
+    assert set(stage_names()) <= set(nodes)
 
 
-def test_adding_a_stage_is_a_config_change_only(corpus, cfg):
-    """The claim this package makes about being reusable: a third stage is an
-    entry in `agents:` and a name in `flow:`. No code below this line."""
-    extended = {
-        **cfg,
-        "flow": ["comparer", "writer", "reviewer"],
-        "agents": {**cfg["agents"], "reviewer": {
-            "system_prompt": "You check the report against the notes.",
-            "task_prompt": "Review /COMPARISON.md.",
-            "reads": ["/COMPARISON.md", "/handoff.md"],
-            "writes": ["/REVIEW.md"],
-            "report": "/REVIEW.md",
-            "subagents": [], "skills": [],
-            "model": cfg["agents"]["writer"]["model"],
-        }},
-    }
-    reviewer = Scripted(script=[
+def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg):
+    """`deep_node` stays generic: a third stage is an entry in `agents:` plus a
+    node and an edge in flow.py — this builds that graph by hand to prove it."""
+    extended = {**cfg, "agents": {**cfg["agents"], "reviewer": {
+        "system_prompt": "You check the report against the notes.",
+        "task_prompt": "Review /COMPARISON.md.",
+        "reads": ["/COMPARISON.md", "/handoff.md"],
+        "writes": ["/REVIEW.md"],
+        "report": "/REVIEW.md",
+        "subagents": [], "skills": [],
+        "model": cfg["agents"]["writer"]["model"],
+    }}}
+    stage_models = {**models(), "reviewer": Scripted(script=[
         call("write_file", {"file_path": "/REVIEW.md", "content": "Citations check out."}, "9"),
-        AIMessage(content="reviewed")])
+        AIMessage(content="reviewed")])}
 
-    flow = build_flow(extended, corpus, models={**models(), "reviewer": reviewer})
-    final = run_flow(flow, "go", {"recursion_limit": 80, "thread_id": "t-extend"},
+    g = StateGraph(FlowState)
+    g.add_node("ingest", ingest_node(corpus))
+    for role in ("comparer", "writer", "reviewer"):
+        g.add_node(role, deep_node(role, extended, corpus=corpus,
+                                   model=stage_models[role]))
+    g.add_edge(START, "ingest")
+    g.add_edge("ingest", "comparer")
+    g.add_edge("comparer", "writer")
+    g.add_edge("writer", "reviewer")
+    g.add_edge("reviewer", END)
+
+    final = run_flow(g.compile(checkpointer=MemorySaver()), "go",
+                     {"recursion_limit": 80, "thread_id": "t-extend"},
                      Renderer({"show_thinking": False}))
 
     assert [n["stage"] for n in final["stage_notes"]] == \
@@ -353,7 +358,7 @@ def test_renderer_banners_each_stage_and_keeps_todays_indent(corpus, cfg, capsys
     run_flow(flow, "go", {"recursion_limit": 60, "thread_id": "t-render"}, renderer)
     out = capsys.readouterr().out
 
-    # the banner is the node name, which is the role name out of `flow:`
+    # the banner is the node name, which is the role name flow.py wired
     assert "━━ COMPARER" in out and "━━ WRITER" in out
     # a stage agent renders flush left, where the single root agent used to
     assert "\n  ◆ list_documents()" in out

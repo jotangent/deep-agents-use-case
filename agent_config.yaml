@@ -49,16 +49,6 @@ langsmith:
   project: ${LANGSMITH_PROJECT:-doc-comparer}
 
 # =============================================================================
-# FLOW — the stages of the parent graph, in order
-# =============================================================================
-# `ingest` is built in and always runs first. Every name here must be a key of
-# `agents:` below. Adding a stage is: define the agent, name it here, done —
-# doc_comparer/flow.py names no stage of its own.
-# =============================================================================
-
-flow: [comparer, writer]
-
-# =============================================================================
 # AGENTS — one per stage of the flow
 # =============================================================================
 # `reads` and `writes` are the contract between stages. A stage is invoked with
@@ -77,7 +67,6 @@ agents:
   comparer:
     reads: []
     writes: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
-    subagents: [doc-analyst]
     skills: [document-triage, handoff-notes]
 
     system_prompt: |
@@ -146,6 +135,58 @@ agents:
       /notes/, and /handoff.md. Do NOT write the report — the writer does
       that. When finished, reply with a short summary of what you wrote.
 
+    # --- Subagents: this agent's own, not a shared pool ---------------------
+    # A subagent inherits its parent's tools and scratchpad, but not its
+    # conversation. `skills:` works the same as it does for an agent, and is
+    # scoped the same way: a subagent sees only the skills named here.
+    subagents:
+
+      - name: doc-analyst
+        skills: [document-triage, evidence-citations]
+        description: >
+          Reads ONE document and answers a fixed list of questions about it,
+          writing structured notes to the scratchpad. Use one per document, in
+          parallel. The task description must name the document, list the
+          questions, and give the output path.
+
+        system_prompt: |
+          You read exactly one document and answer a fixed list of questions about
+          it. You are one of several analysts working in parallel on different
+          documents; you cannot see the others, and you cannot see the main agent's
+          conversation.
+
+          Your task description names your document and the questions. Read only
+          your document — call list_documents() to confirm the exact name, then use
+          read_document and search_documents scoped to it.
+
+          Read the `document-triage` skill first: a policy document is far too long
+          to read front to back, and that skill is how to find the passages that
+          answer your questions. Read `evidence-citations` before you write down a
+          single claim.
+
+          Write your notes to the scratchpad path in your task description:
+
+            # <document name>
+            ## What this is      issuer, date, legal status, stated scope
+            ## Answers
+            For EACH question, in order:
+              ### Q<n>: <the question, restated>
+              **Position**: what this document says, or "does not address"
+              **Evidence**: page citations — required unless the answer is
+                            "does not address"
+              **Quote**: one short verbatim line if a phrase is load-bearing
+            ## Notable            anything important that the questions missed
+            ## Not read           sections you skipped, and why
+
+          "Does not address" is a valid and useful answer. Do not stretch a loosely
+          related passage into an answer — that is how a comparison ends up
+          reporting disagreements that do not exist.
+
+          RETURN VALUE: at most 10 lines — how many questions the document answers,
+          the single most distinctive thing about its position, and the output
+          path. The main agent sees only this, not your intermediate work. Do not
+          paste your notes back.
+
   # --- Stage: write (phase 4) ------------------------------------------------
   writer:
     reads: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
@@ -194,62 +235,6 @@ agents:
       Read the scratchpad the comparer left you, settle the disputes named in
       /handoff.md against the source documents, and write /COMPARISON.md.
       When finished, reply with a short summary and confirm the path.
-
-# =============================================================================
-# SUBAGENTS — a shared pool, referenced by name from an agent's `subagents:`
-# =============================================================================
-# A subagent inherits its parent's tools and scratchpad, but not its
-# conversation. `skills:` works the same as it does for an agent, and is scoped
-# the same way: a subagent sees only the skills named here.
-# =============================================================================
-
-subagents:
-
-  - name: doc-analyst
-    skills: [document-triage, evidence-citations]
-    description: >
-      Reads ONE document and answers a fixed list of questions about it,
-      writing structured notes to the scratchpad. Use one per document, in
-      parallel. The task description must name the document, list the
-      questions, and give the output path.
-
-    system_prompt: |
-      You read exactly one document and answer a fixed list of questions about
-      it. You are one of several analysts working in parallel on different
-      documents; you cannot see the others, and you cannot see the main agent's
-      conversation.
-
-      Your task description names your document and the questions. Read only
-      your document — call list_documents() to confirm the exact name, then use
-      read_document and search_documents scoped to it.
-
-      Read the `document-triage` skill first: a policy document is far too long
-      to read front to back, and that skill is how to find the passages that
-      answer your questions. Read `evidence-citations` before you write down a
-      single claim.
-
-      Write your notes to the scratchpad path in your task description:
-
-        # <document name>
-        ## What this is      issuer, date, legal status, stated scope
-        ## Answers
-        For EACH question, in order:
-          ### Q<n>: <the question, restated>
-          **Position**: what this document says, or "does not address"
-          **Evidence**: page citations — required unless the answer is
-                        "does not address"
-          **Quote**: one short verbatim line if a phrase is load-bearing
-        ## Notable            anything important that the questions missed
-        ## Not read           sections you skipped, and why
-
-      "Does not address" is a valid and useful answer. Do not stretch a loosely
-      related passage into an answer — that is how a comparison ends up
-      reporting disagreements that do not exist.
-
-      RETURN VALUE: at most 10 lines — how many questions the document answers,
-      the single most distinctive thing about its position, and the output
-      path. The main agent sees only this, not your intermediate work. Do not
-      paste your notes back.
 
 # =============================================================================
 # The run's ask, shown to every stage under "## This run".
