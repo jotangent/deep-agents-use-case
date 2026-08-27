@@ -4,7 +4,8 @@
 
 Covers the reducer that merges the scratchpad across stages, the reads/writes
 contract between stages, and — the one that matters — resuming a failed run
-without re-running the compare stage.
+without re-running the compare stage. The review gates are off throughout; they
+have their own file.
 """
 
 from __future__ import annotations
@@ -48,7 +49,16 @@ def corpus(tmp_path_factory) -> Corpus:
 
 @pytest.fixture(scope="module")
 def cfg() -> dict:
-    return load_config(ROOT / "agent_config.yaml")
+    """The shipped config with the review gates off.
+
+    These tests are about the straight-through flow — the contract between two
+    stages, and resuming a failed one. With the gates enabled every run here
+    would stop at the first `interrupt()` waiting for a human. What the gates
+    themselves do is tests/test_review.py.
+    """
+    cfg = load_config(ROOT / "agent_config.yaml")
+    cfg["review"]["enabled"] = False
+    return cfg
 
 
 def f(content: str) -> dict:

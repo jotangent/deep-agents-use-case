@@ -43,6 +43,23 @@ run:
   show_thinking: true
   truncate: 200
 
+# --- Human review (Streamlit only) -------------------------------------------
+# Pauses the flow after each stage so a human can approve, edit the files, or
+# send it back. main.py turns this off — a terminal run has nobody to ask.
+review:
+  enabled: true
+  revision_prompt: |
+    ## Revision requested
+    A human reviewed your previous output and asked for changes. Your previous
+    files are in the scratchpad — read them, then revise them in place. Do not
+    start over unless the feedback says the framing itself is wrong.
+
+    Feedback:
+    {comments}
+
+    Address every point. Where you disagree, write that in the file rather than
+    ignoring it.
+
 # --- LangSmith (off until you have it) ---------------------------------------
 langsmith:
   enabled: ${LANGSMITH_ENABLED:-false}

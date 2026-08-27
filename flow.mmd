@@ -10,19 +10,27 @@ flowchart TD
     sub_comparer_doc_analyst -.-> stage_comparer
     skills_comparer[/"skills<br/>• document-triage<br/>• handoff-notes"/]
     skills_comparer -.-> stage_comparer
+    gate_comparer{{"<b>review_compare</b><br/>human review"}}
+    stage_comparer --> gate_comparer
+    gate_comparer -- "revise" --> stage_comparer
     stage_writer["<b>writer</b><br/>writes /COMPARISON.md"]
-    stage_comparer -- "/survey.md, /questions.md, /notes/*,<br/>/handoff.md" --> stage_writer
+    gate_comparer -- "/survey.md, /questions.md, /notes/*,<br/>/handoff.md" --> stage_writer
     skills_writer[/"skills<br/>• comparison-report<br/>• evidence-citations"/]
     skills_writer -.-> stage_writer
+    gate_writer{{"<b>review_report</b><br/>human review"}}
+    stage_writer --> gate_writer
+    gate_writer -- "revise" --> stage_writer
     END_(["END"])
-    stage_writer --> END_
+    gate_writer --> END_
 
     classDef builtin fill:#eef2f7,stroke:#64748b,stroke-width:1px;
     classDef stage fill:#e8f0fe,stroke:#1a73e8,stroke-width:2px;
     classDef sub fill:#fff4e5,stroke:#f59e0b,stroke-width:1px;
     classDef skill fill:#f3e8ff,stroke:#9333ea,stroke-width:1px;
+    classDef gate fill:#dcfce7,stroke:#16a34a,stroke-width:2px;
     class ingest builtin;
     class stage_comparer,stage_writer stage;
     class sub_comparer_doc_analyst sub;
     class skills_comparer,skills_writer skill;
-%% stages: ingest -> comparer -> writer
+    class gate_comparer,gate_writer gate;
+%% stages: ingest -> comparer -> review_compare -> writer -> review_report

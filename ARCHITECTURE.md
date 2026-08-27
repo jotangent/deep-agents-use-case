@@ -12,7 +12,9 @@ it.
 The project reads a folder of related PDFs and writes one comparison report. It
 does that with **two deep agents running as nodes of a LangGraph `StateGraph`**,
 handing work to each other through a **scratchpad of files** rather than a
-shared conversation.
+shared conversation. Between them, and after the second, sits a **human review
+gate**: a node that pauses the run so a person can approve what the stage wrote,
+edit it, or send the stage back to do it again.
 
 ```mermaid
 flowchart TD
@@ -26,21 +28,29 @@ flowchart TD
     sub_comparer_doc_analyst -.-> stage_comparer
     skills_comparer[/"skills<br/>• document-triage<br/>• handoff-notes"/]
     skills_comparer -.-> stage_comparer
+    gate_comparer{{"<b>review_compare</b><br/>human review"}}
+    stage_comparer --> gate_comparer
+    gate_comparer -- "revise" --> stage_comparer
     stage_writer["<b>writer</b><br/>writes /COMPARISON.md"]
-    stage_comparer -- "/survey.md, /questions.md, /notes/*,<br/>/handoff.md" --> stage_writer
+    gate_comparer -- "/survey.md, /questions.md, /notes/*,<br/>/handoff.md" --> stage_writer
     skills_writer[/"skills<br/>• comparison-report<br/>• evidence-citations"/]
     skills_writer -.-> stage_writer
+    gate_writer{{"<b>review_report</b><br/>human review"}}
+    stage_writer --> gate_writer
+    gate_writer -- "revise" --> stage_writer
     END_(["END"])
-    stage_writer --> END_
+    gate_writer --> END_
 
     classDef builtin fill:#eef2f7,stroke:#64748b,stroke-width:1px;
     classDef stage fill:#e8f0fe,stroke:#1a73e8,stroke-width:2px;
     classDef sub fill:#fff4e5,stroke:#f59e0b,stroke-width:1px;
     classDef skill fill:#f3e8ff,stroke:#9333ea,stroke-width:1px;
+    classDef gate fill:#dcfce7,stroke:#16a34a,stroke-width:2px;
     class ingest builtin;
     class stage_comparer,stage_writer stage;
     class sub_comparer_doc_analyst sub;
     class skills_comparer,skills_writer skill;
+    class gate_comparer,gate_writer gate;
 ```
 
 ### What is in the repo
@@ -113,7 +123,7 @@ YAML or Markdown alone.
 
 ## 2. Root files
 
-### `agent_config.yaml` — 245 lines, all of the behaviour
+### `agent_config.yaml` — 262 lines, all of the behaviour
 
 The single source of truth for what the agents do. Loaded by `config.py`, which
 substitutes `${VAR}` and `${VAR:-default}` from the environment before parsing
@@ -126,6 +136,7 @@ Sections, in file order:
 | `model` | `provider` (`databricks` \| `azure_openai`) plus one block per provider — a Databricks serving-endpoint name, or an Azure deployment/api-version/model. |
 | `docs` | Corpus limits: `max_page_chars` (4000), `max_read_pages` (25 per `read_document` call), `max_results` (60 per search). |
 | `run` | `recursion_limit` (200 — LangGraph's default of 25 is far too low here), `show_thinking`, `truncate`. |
+| `review` | `enabled`, and the `revision_prompt` a stage is given when a human sends it back. Honoured by `app.py`; `main.py` forces it off. |
 | `langsmith` | `enabled` and `project`. Off by default. |
 | `agents` | One entry per stage. Each has `reads`, `writes`, `subagents`, `skills`, `system_prompt`, `task_prompt`, optionally `report` and a `model` override. |
 | `agents.<role>.subagents` | The subagents *that* agent may spawn, written inline. Each has `name`, `description`, `system_prompt`, `skills`. No shared pool: a subagent belongs to one agent. |
@@ -141,13 +152,17 @@ Two conventions carry most of the design:
 - **A per-agent `model:` block merges over the top-level one**, so a stage names
   only the keys it wants to change — e.g. a cheap model for surveying and an
   expensive one for writing.
+- **`review.revision_prompt` is behaviour, not mechanism.** What a stage is told
+  when a human sends it back is a prompt in the YAML with a `{comments}`
+  placeholder, edited like any other prompt. `flow.py` only substitutes and
+  prepends it.
 
 **Deliberately absent:** `temperature` and `max_tokens`. Reasoning models reject
 an explicit temperature on both providers, and an endpoint or deployment name
 does not reveal which kind you have. Both are left at the model's own defaults;
 pin them in `doc_comparer/agent.py` if you ever need to.
 
-### `main.py` — 90 lines, the terminal interface
+### `main.py` — 94 lines, the terminal interface
 
 ```bash
 python main.py
@@ -159,6 +174,11 @@ then loads the config, prints a banner (document count, provider, the flow's
 stage names, tracing status, the corpus listing), builds the flow, streams it
 through a `Renderer`, and writes `COMPARISON.md` next to itself.
 
+Its second line after `load_config()` is `cfg["review"]["enabled"] = False`, and
+the banner says so. A terminal script has nobody to show a review panel to, and
+without that line it would hang on the first `interrupt()` with no indication of
+why. The gates are an `app.py` feature; this is where that is decided.
+
 The report is pulled out of the **final parent state**, not off disk and not out
 of any agent's return value — `final["files"]["/COMPARISON.md"]`. If that key is
 missing the exit is non-zero and the error names every path the scratchpad *did*
@@ -167,26 +187,94 @@ hold, which is the difference between a debuggable failure and a silent one.
 Exit codes: `0` success or user quit, `1` run failed or no report, `2` config
 error, `130` Ctrl-C.
 
-### `app.py` — 326 lines, the Streamlit interface
+### `app.py` — 596 lines, the Streamlit interface
 
 ```bash
 streamlit run app.py
 ```
 
-Same config, same package, same flow as `main.py`. The only thing that differs
-is where the run is watched.
+Same config, same package, same flow as `main.py`. Two things differ: where the
+run is watched, and that this is the interface with a human in front of it, so
+it is the one that honours the review gates.
+
+**A run is a phase, not a call.** Streamlit re-executes this file top to bottom
+on every interaction, so a run that pauses cannot be one blocking call any more:
+
+```
+idle ──▶ running ──▶ paused ──▶ running ──▶ … ──▶ done
+             │          │                          ▲
+             └──────────┴── error ─────────────────┘
+```
+
+`st.session_state["phase"]` names where it is; each branch renders only its own
+part of the page and ends by setting the next phase and calling `st.rerun()`.
+Four things have to survive a rerun or the gates break, and each for its own
+reason:
+
+| In `session_state` | Why |
+|---|---|
+| the compiled `flow` | it holds the corpus in its node closures and its `MemorySaver` holds the checkpoints; rebuilding it orphans the paused run |
+| the `corpus` | `corpus_from_uploads` would otherwise make a fresh tempdir and re-parse every PDF on every keystroke |
+| a per-run `thread_id` (`uuid4`) | `stream()` defaults to `"compare"`, so two runs in one session would share checkpoints |
+| the `LiveView` snapshot | a new `LiveView` is built on the far side of each rerun; without re-seeding, the log and plan reset at every gate |
+
+**One panel per stage.** The page renders a section for every entry in `STAGES`,
+in graph order, **all of them present from the first paint** — each with its own
+plan, its own activity log, the files that stage wrote, a comments box and the
+three review buttons. A stage's controls are disabled until that stage is the one
+paused for review. The alternative, one panel that changes identity as the run
+moves, hides the shape of the flow behind whatever is happening this second and
+leaves nowhere to look back at what the comparer did while the writer runs.
+
+`statuses(phase)` is the single place that decides which panel is live —
+`waiting` / `running` / `review` / `done` per stage, derived from the phase, the
+interrupt payload and the `reviews` list. Every widget's `disabled=` reads off
+it, so there is one rule rather than one per button.
 
 - **`LiveView(Renderer)`** — the interesting part. `Renderer` already prints to
   any file-like `out`, so `LiveView` *is* that sink: its `write()` accumulates
   bytes into lines and keeps only the last `tail` (60). The live view is
   therefore the terminal renderer reused verbatim, not a second implementation.
-  It repaints three fixed slots — stage breadcrumb, plan, activity log —
-  throttled to 5 Hz, because a fast run emits lines quicker than the browser can
-  usefully repaint and painting per line makes the whole run crawl. `Renderer` is
-  constructed with `show_plan=False` so the plan is repainted in place instead of
-  a fresh PLAN box being appended on every change.
-- **`stage_labels(cfg)`** derives the breadcrumb from `stage_names(cfg)`, so a
-  stage added to the YAML appears in the UI with no edit here.
+  Lines are bucketed **per stage** — `self.stage` is the bucket, and `Renderer`
+  maintains it from the streamed namespace already — so each panel scrolls only
+  its own work. Plans are bucketed the same way: `Renderer.last_todos` is one
+  running value across the whole flow, and a change is attributed to whichever
+  stage was streaming when it happened (by identity, since `last_todos` is only
+  reassigned when the plan actually changed — otherwise the writer's panel would
+  open showing the comparer's plan). Repaints are throttled to 5 Hz, because a
+  fast run emits lines quicker than the browser can usefully repaint and painting
+  per line makes the whole run crawl. `Renderer` is constructed with
+  `show_plan=False` so the plan is repainted in place instead of a fresh PLAN box
+  being appended on every change.
+  `snapshot()` / `restore()` are the pair that carries all of that across a
+  rerun — lines, plan, stage, stats and the set of paths already seen, so the
+  final summary counts the whole run and not just its last leg.
+- **The panels come off `STAGES`**, so a stage added to the graph gets its own
+  section, its own log and its own review controls with no edit here. The
+  sidebar's flow line uses `stage_names(cfg)`, which lists the gates only when
+  they are enabled.
+- **`stage_section(role, status, payload, rnd)`** renders one panel and returns
+  its two painting slots plus the resume payload if a button was hit. Files come
+  from the interrupt payload kept in `session_state["gates"][role]`, so a panel
+  goes on showing what its stage produced long after that stage was approved —
+  one `st.expander` per file, a `st.text_area` for the paths the payload lists as
+  `editable` and `st.markdown` for the rest. The three buttons each build a
+  resume payload and hand it back to the graph:
+
+  ```python
+  {"action": "approve"}
+  {"action": "approve", "files": {path: edited_text, ...}}   # only the changed
+  {"action": "revise",  "comments": text}
+  ```
+
+  Widget keys carry the role and a **round counter**, not just the path. A revise
+  loop shows the same stage and the same filenames again, and a reused key would
+  make Streamlit keep the previous round's text instead of the new payload's.
+  An approval carrying edits is written back into the stored payload, so the
+  panel keeps showing what actually went forward rather than what the agent
+  originally wrote.
+- **`cached_corpus(key, build)`** keys the corpus on the uploaded filenames and
+  sizes (or the folder path) so it is built once per distinct source.
 - **`corpus_from_uploads()`** materialises uploaded PDFs into a temp folder,
   because `Corpus` reads a folder rather than bytes. Uploads are what a hosted
   deployment needs — there is no user filesystem to point at.
@@ -195,11 +283,19 @@ is where the run is watched.
 
 Page layout: a sidebar showing the resolved model, run controls, tracing status
 and the flow (the stages from `STAGES`, their subagents and skills from the
-config); then Documents → Question → Run; then the finished report with a
-download button, with the plan, stage notes and full activity log in expanders.
-The whole live area sits inside one `st.empty()` so it can be cleared in a single
-call when the run ends — the report should be what you land on, not a transcript
-you scroll past.
+config); then **Documents → Question → Compare documents** at the top, so the
+button that starts a run is the first thing under the upload; then one panel per
+stage; then the finished report with a download button, with the review history,
+stage notes and the whole run's activity log in expanders underneath.
+
+The panels have to be laid out **before** the stream starts, not after: the
+script blocks inside `stream()` for the length of a leg, so the slots it paints
+into must already exist. That is why the phase branches sit at the bottom of the
+file and the sections above them.
+
+`COMPARISON.md` is written to disk, and the download button offered, **only past
+the last gate**. Writing it when the writer finished would put a file on disk
+that the human then sends back for revision.
 
 ### `pyproject.toml` / `requirements.txt` / `uv.lock`
 
@@ -246,21 +342,21 @@ Framework) — kept as a realistic corpus to point a run at. Gitignored.
 
 ## 3. `doc_comparer/` — the package
 
-Seven modules, ~920 lines. No module here names a skill or a prompt. Two name a
+Seven modules, ~1050 lines. No module here names a skill or a prompt. Two name a
 stage, both deliberately: `flow.py`, which wires the graph by hand, and
 `config.py`'s backwards-compatible lift, which knows the role name it turns a
 pre-graph config into.
 
-### `__init__.py` — 33 lines
+### `__init__.py` — 35 lines
 
 A module map in the docstring and a flat re-export of the public names, so both
 interfaces import from `doc_comparer` rather than reaching into submodules.
 Exports `load_config`, `Corpus`, `make_doc_tools`, `Renderer`, `Skill`,
 `load_library`, `mount`, `resolve`, `build_agent`, `run`, `stream`,
-`setup_langsmith`, `skill_files`, `STAGES`, `FlowState`, `build_flow`,
-`file_merge`, `run_flow`, `select`, `stage_names`.
+`setup_langsmith`, `skill_files`, `GATES`, `STAGES`, `FlowState`, `build_flow`,
+`file_merge`, `pending_review`, `run_flow`, `select`, `stage_names`.
 
-### `config.py` — 110 lines
+### `config.py` — 126 lines
 
 **Purpose:** turn `agent_config.yaml` into a validated dict, and fail loudly at
 load time rather than minutes into a paid run.
@@ -270,8 +366,13 @@ load time rather than minutes into a paid run.
   in `os.environ` before substitution, then walks the parsed YAML recursively
   substituting `${VAR}` and `${VAR:-default}` via the `_ENV` regex, then checks
   the required top-level keys, then normalises the LangSmith `enabled` flag from
-  any of `1/true/yes/on`, and finally hands off to `_normalize()` with the skill
-  library loaded from `skills_dir`.
+  any of `1/true/yes/on`, then does the same for `review.enabled` — **defaulting
+  the whole `review:` block when it is absent**, so a config written before the
+  gates existed still loads and still runs straight through — and finally hands
+  off to `_normalize()` with the skill library loaded from `skills_dir`.
+- `DEFAULT_REVISION_PROMPT` — the floor used only when `review:` names no
+  `revision_prompt` of its own, so a stage asked to revise is never handed the
+  human's comments with no instruction attached.
 - `_normalize(cfg, library)` — the validation and defaulting pass. It:
   1. **Lifts the old single-agent shape.** A config from before the graph had one
      top-level `system_prompt` and a flat `subagents:` list; that is one agent
@@ -441,7 +542,7 @@ Adding a skill is a folder plus a name in the YAML. No code.
   the flow around it. `files` seeds the scratchpad; pass `skill_files(cfg, role)`
   here or the agent's skills will not be in its prompt.
 
-### `flow.py` — 157 lines
+### `flow.py` — 272 lines
 
 **Purpose:** the parent graph, wired by hand. `ingest` is built in — it is the
 one node that is mechanism rather than behaviour — and the stages after it are
@@ -453,15 +554,21 @@ written out as nodes and edges in `build_flow`.
   stage clobber the last one's work; storing the `None` would hand the next stage
   a broken entry.
 - `class FlowState(TypedDict)` — what crosses a stage boundary and nothing more:
-  `question`, `folder`, `files` (reduced by `file_merge`), `stage_notes` (reduced
-  by `operator.add`), `report`. **The `Corpus` is deliberately absent**: it is
-  megabytes of extracted PDF text and would land in every checkpoint. Only
-  `folder` is kept, which is enough to rebuild it deterministically with no model
-  and no network.
+  `question`, `folder`, `files` (reduced by `file_merge`), `stage_notes` and
+  `reviews` (both reduced by `operator.add`), `report`. **The `Corpus` is
+  deliberately absent**: it is megabytes of extracted PDF text and would land in
+  every checkpoint. Only `folder` is kept, which is enough to rebuild it
+  deterministically with no model and no network. `reviews` is one
+  `{"stage", "action", "comments"}` dict per gate answered, and it is what the
+  routing reads: a stage knows it is revising because its own `revise` entries
+  are in there.
 - `select(files, globs)` — the files matching any glob, via `fnmatch`. This one
   function *is* the stage contract.
 - `ingest_node(corpus)` — records the folder and each document's page count into
   `stage_notes`. The text itself stays in the closure, never in state.
+- `revisions(state, role)` — the `revise` entries in `state["reviews"]` that
+  belong to this role, oldest first. One line, but it is the whole revise
+  mechanism: everything else keys off whether this list is empty.
 - `deep_node(role, cfg, corpus, model, library)` — one deep agent as a graph
   node. It builds the agent, invokes it with a **fresh message list** (task
   prompt + `## This run` + the question), its mounted skills, and the files its
@@ -469,20 +576,60 @@ written out as nodes and edges in `build_flow`.
   with mounted skill paths stripped even if a permissive glob would match them.
   If the agent declares `report:`, that file's content is also lifted into
   `state["report"]`.
+
+  **On a revision two things change.** The selection widens from `reads` to
+  `reads + writes`, so the stage is handed its own previous output — not
+  optional, because `comparer` has `reads: []` and would otherwise be asked to
+  fix a draft it cannot see. And `review.revision_prompt` is prepended to the
+  task prompt with the latest round's comments substituted in, by `str.replace`
+  rather than `str.format`: a prompt is free text and may hold braces of its own.
+  Only the latest round's comments are sent, because the earlier ones were
+  already addressed in the files it is being handed.
+- `gate_node(role, cfg, next_role)` — the human gate that follows a stage.
+  Returns `{}` immediately when `review.enabled` is false; otherwise calls
+  LangGraph's `interrupt()` with the stage's name, every file it wrote, and the
+  subset that may be edited. **Editable is derived, never named**: the next
+  stage's `reads` globs, or for the last gate the stage's own `writes`. On
+  resume it records the answer into `reviews` and, if the human edited anything,
+  merges the new text back over the existing `FileData` entries so the rest of
+  each entry survives.
+
+  **Why it is a node of its own** rather than a tail on `deep_node`: LangGraph
+  re-executes a node from the top when you resume it. A gate at the end of
+  `deep_node` would re-run the entire deep agent — every PDF read, every
+  delegation — on every Approve. Here, running twice costs a dict comprehension.
+  That constraint is also why the gate does nothing else.
+- `gate_route(role, next_node)` — the conditional edge: back to `role` when the
+  last review says `revise`, otherwise onward. With the gates disabled there are
+  no reviews at all, so it always routes onward.
+- `pending_review(flow, thread_id)` — the interrupt payload if the flow is
+  paused, else `None`, read off `get_state(config).interrupts` (langgraph 1.2's
+  flat view over `.tasks[*].interrupts`). This is how a front end asks "did it
+  stop, and what for?" after streaming a leg.
 - `STAGES` → `["comparer", "writer"]` — the stages `build_flow` wires, in order.
   It is what the terminal banner and the Streamlit sidebar list; keep it in step
   with the wiring below.
-- `stage_names()` → `["ingest", *STAGES]` — every node in order, which is what a
-  front end labels.
+- `GATES` → `{"comparer": "review_compare", "writer": "review_report"}` — the
+  gate node that follows each stage. Also in step with the wiring.
+- `stage_names(cfg=None)` → every node in order, which is what a front end
+  labels. The gates are listed only when `cfg` says they can actually pause, so
+  the breadcrumb matches the run rather than the wiring; no `cfg` means no gates,
+  which is the shape `main.py` prints.
 - `build_flow(cfg, corpus, models, checkpointer, library)` — the graph, spelled
-  out: `START → ingest → comparer → writer → END`, each stage node built by
-  `deep_node`. Compiles with a `MemorySaver` unless one is passed. The
-  checkpointer goes on the parent **only**. `models` maps a role to a model
-  instance, and `library` to a skill library, so both can be supplied instead of
-  built — which is how a caller drives the graph without a provider or the real
-  `skills/` folder.
-- `run_flow(flow, question, cfg, renderer)` — seeds `{question, files, stage_notes}`
-  and streams.
+  out: `START → ingest → comparer → review_compare → writer → review_report →
+  END`, with a conditional edge out of each gate back to the stage it judges.
+  Compiles with a `MemorySaver` unless one is passed. The checkpointer goes on
+  the parent **only**. `models` maps a role to a model instance, and `library` to
+  a skill library, so both can be supplied instead of built — which is how a
+  caller drives the graph without a provider or the real `skills/` folder.
+
+  The gates are **always wired**; `review.enabled` decides only whether they
+  pause. A disabled gate is a no-op node that routes straight on, so the
+  disabled graph is the old linear one with two cheap extra hops in it — one
+  shape to reason about instead of two.
+- `run_flow(flow, question, cfg, renderer)` — seeds
+  `{question, files, stage_notes, reviews}` and streams. It returns when the flow
+  ends *or* when a gate pauses; `pending_review` tells the caller which.
 
 **Why the graph is written out rather than read off the config.** A list in YAML
 can only ever describe a straight chain. The moment a stage has to fan out over
@@ -504,7 +651,10 @@ applies the same idea one level up.
 delegates to one analyst per document; that is the expensive part of the run. If
 the write stage dies, resuming the same `thread_id` with `invoke(None, config)`
 picks up after `compare` without re-reading a single PDF: the comparer's
-`/handoff.md` is already in the checkpoint, so only the writer runs again.
+`/handoff.md` is already in the checkpoint, so only the writer runs again. The
+review gates are the same mechanism used deliberately rather than in recovery —
+an `interrupt()` is a checkpoint the run waits at, and `Command(resume=...)`
+is the same continuation a crashed run gets.
 
 ### `renderer.py` — 122 lines
 
@@ -670,22 +820,35 @@ flow.stream()
 |
 +- ingest                       no model, no loop, one function call
 |
-+- compare  ----------------------------------------- node
++- comparer  ---------------------------------------- node
 |   \- comparer loop (~11 turns)
 |        \- turn 8: task x2
 |             +- doc-analyst loop (~13 turns)   <- own context window
 |             \- doc-analyst loop (~15 turns)   <- own context window
 |
-+- write  ------------------------------------------- node
-    \- writer loop (~10 turns)                  <- fresh conversation
++- review_compare  ---------------------------------- node
+|      interrupt() — no model, no loop; the run stops here until a
+|      human answers, and may send it back to `comparer` above
+|
++- writer  ------------------------------------------ node
+|   \- writer loop (~10 turns)                  <- fresh conversation
+|
++- review_report  ----------------------------------- node
+       interrupt() — same, and the last thing before END
 ```
 
-Two different isolation mechanisms, and the difference matters:
+Three isolation mechanisms, and the differences matter:
 
 | Boundary | Mechanism | Nested how | What crosses |
 |---|---|---|---|
 | `comparer` ↔ `doc-analyst` | the `task` tool | in time — parent blocks | the task description in; a ≤10-line return value out; `files` shared throughout |
-| `compare` ↔ `write` | a graph edge | sequentially — nothing blocks | only the `files` the `reads`/`writes` globs select |
+| `comparer` ↔ `writer` | a graph edge | sequentially — nothing blocks | only the `files` the `reads`/`writes` globs select |
+| `writer` ↔ the human | `interrupt()` on a gate node | not nested at all — the process is free to exit | the stage's `writes` out to the panel; an action, comments and any edited files back in |
+
+The third is the only boundary that can outlive the process. An `interrupt()`
+leaves a checkpoint and returns; what resumes the run is a `Command(resume=...)`
+on the same `thread_id`, which is why the compiled flow and that id are the two
+things `app.py` guards most carefully in `session_state`.
 
 The second boundary is the stricter one. The comparer at least receives a return
 value from each analyst. The writer receives **nothing** from the comparer except
@@ -708,6 +871,12 @@ have, and why `agent_config.yaml` spends a whole prompt section on it.
 
 Every `◆` is one entry in a tool-call batch; every `💭` is a turn that called
 nothing, and the last `💭` of a stage is that loop's exit.
+
+The gates emit none of this: they call no model and no tools, and the terminal
+run turns them off anyway. In the app they show up as the run stopping and the
+review panel replacing the live view — and, in the activity log, a single
+`── approve at comparer ──` separator marking where one leg ended and the next
+began.
 
 ### Two knobs that change loop shape
 
@@ -759,11 +928,15 @@ it up, `_normalize()` validates the reference, and `skill_files()` mounts it.
 | Add a procedure an agent consults | Add `skills/<name>/SKILL.md`, name it in that agent's `skills:`. |
 | Add a subagent | Append its spec to that agent's own `subagents:` list. It appears on that agent's `task` tool automatically. |
 | Add a stage | Add an entry to `agents:` with its `reads`/`writes` globs, then add a node, an edge and its name to `STAGES` in `flow.py`. |
+| Give a stage a review gate | Add `GATES[<role>] = "review_<x>"` in `flow.py` plus three lines in `build_flow`: `add_node(gate_node(...))`, the edge in, and `add_conditional_edges(..., gate_route(...))`. What is shown and what is editable come off the config. |
+| Change what a stage is told on a revision | Edit `review.revision_prompt` in `agent_config.yaml`. |
+| Turn the gates off | `review.enabled: false`. The nodes stay wired and become no-ops. |
 | Use a different model for one stage | Add a `model:` block to that agent; it merges over the top-level one. |
 | Switch provider | One key: `model.provider`, or `MODEL_PROVIDER` in `.env`. |
 | Turn on tracing | `LANGSMITH_ENABLED=true` and `LANGSMITH_API_KEY` in `.env`. No code change. |
 
-Only one of those touches Python — adding a stage, and only `flow.py`. The other
+Only two of those touch Python — adding a stage and adding a gate, both only
+`flow.py`. The other
 reasons to open `doc_comparer/` are a new graph shape (a branch, a loop, a
 fan-out — also `flow.py`), a new document format alongside PDFs (`corpus.py`), a
 third provider (`agent.py`), or a different way of watching a run

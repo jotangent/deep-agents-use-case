@@ -17,6 +17,17 @@ ENV_PATH = CONFIG_PATH.parent / ".env"
 
 _ENV = re.compile(r"\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}")
 
+# Used only when `review:` names no revision_prompt of its own. The shipped
+# agent_config.yaml has a fuller one; this is the floor, so a stage asked to
+# revise is never handed the comments with no instruction attached.
+DEFAULT_REVISION_PROMPT = """## Revision requested
+A human reviewed your previous output and asked for changes. Your previous files
+are in the scratchpad — read them, then revise them in place.
+
+Feedback:
+{comments}
+"""
+
 
 def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
     """Fill in defaults, validate the cross-references, and lift old configs.
@@ -107,4 +118,9 @@ def load_config(path: str | Path = CONFIG_PATH,
         raise ValueError(f"model.provider must be 'databricks' or 'azure_openai', got {provider!r}")
     ls = cfg.setdefault("langsmith", {})
     ls["enabled"] = str(ls.get("enabled", False)).lower() in ("1", "true", "yes", "on")
+    # Absent means off, so a config written before the gates existed still loads
+    # and still runs straight through.
+    rv = cfg.setdefault("review", {})
+    rv["enabled"] = str(rv.get("enabled", False)).lower() in ("1", "true", "yes", "on")
+    rv.setdefault("revision_prompt", DEFAULT_REVISION_PROMPT)
     return _normalize(cfg, load_library(skills_dir))

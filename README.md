@@ -13,8 +13,8 @@ prompts, skills, subagents, the reads/writes contract — is still config.
 ```
 agent_config.yaml   per-stage prompts, subagents, skills, limits       TUNE FREELY
 skills/             SKILL.md procedures, granted per agent               TUNE FREELY
-app.py              Streamlit front end                                  START HERE
-main.py             the same run as a terminal script
+app.py              Streamlit front end — the one with the review gates  START HERE
+main.py             the same run as a terminal script, straight through
 mermaid.py          draw the flow from the config — .mmd, .png or .svg
 doc_comparer/
   config.py         load the YAML, substitute ${VAR}, validate every reference
@@ -22,8 +22,9 @@ doc_comparer/
   skills.py         the SKILL.md library, mounted per agent
   renderer.py       the live view of stages, plans, tools and delegations
   agent.py          model, tracing, build one agent by role, stream a graph
-  flow.py           the parent graph, wired by hand: ingest → comparer → writer
-tests/              67 tests, no model or workspace
+  flow.py           the parent graph, wired by hand: ingest → comparer → writer,
+                    with a human review gate after each stage
+tests/              79 tests, no model or workspace
 ARCHITECTURE.md     every file, in detail
 ```
 
@@ -34,16 +35,26 @@ graph is written out in `build_flow()` in `flow.py`; each stage's behaviour
 comes from its entry in `agents:`:
 
 ```
-ingest ──▶ comparer ──▶ writer
-   │          │            │
-   │          │            └─ settles the disputes /handoff.md names against
-   │          │               the sources, writes /COMPARISON.md
-   │          │               skills: comparison-report, evidence-citations
-   │          └─ surveys, frames the questions, delegates one doc-analyst
-   │             per document, leaves /handoff.md
-   │             skills: document-triage, handoff-notes
-   └─ records folder, doc names and page counts — never the extracted text
+START ─▶ ingest ─▶ comparer ─▶ review_compare ─▶ writer ─▶ review_report ─▶ END
+                      ▲             │              ▲            │
+                      └── revise ───┘              └── revise ──┘
+
+ingest           records folder, doc names and page counts — never the text
+comparer         surveys, frames the questions, delegates one doc-analyst per
+                 document, leaves /handoff.md
+                 skills: document-triage, handoff-notes
+review_compare   human gate — approve, edit, or send it back
+writer           settles the disputes /handoff.md names against the sources,
+                 writes /COMPARISON.md
+                 skills: comparison-report, evidence-citations
+review_report    human gate — the report is only written to disk past this one
 ```
+
+The two `review_*` nodes are the human gates. Each one pauses the run and shows
+you what the stage just wrote; you approve it, edit the files and approve, or
+send it back with comments and the same stage runs again. They are `enabled` in
+`agent_config.yaml` under `review:`, and only `app.py` honours them — see
+[Reviewing as it goes](#reviewing-as-it-goes).
 
 `python mermaid.py --png` draws the same thing as a picture (`flow.png`);
 plain `python mermaid.py` writes the Mermaid source (`flow.mmd`), which renders
@@ -72,15 +83,22 @@ streamlit run app.py
 ```
 
 Upload two or more related PDFs, review the corpus listing, and press **Compare
-documents**. While it runs you get two fixed panels — the plan, refreshed in
-place as the agent checks items off, and a scrolling activity log of tool calls
-and delegations. Neither grows the page. When the run ends the live view is
-replaced by the finished COMPARISON.md, rendered inline with a download button;
-the plan and full log stay available in expanders underneath.
+documents** — it sits right under the upload, at the top of the page.
 
-The terminal version is still there and behaves identically — `python main.py`
-asks for a folder and writes `COMPARISON.md` next to itself. Both drive the
-same `doc_comparer` package and the same `agent_config.yaml`.
+Below it is **one panel per stage**, comparer then writer, both there from the
+start. Each holds that stage's plan (refreshed in place as it checks items off),
+a scrolling activity log of its tool calls and delegations, the files it wrote,
+and its three review buttons. Neither panel grows the page, and the buttons are
+greyed out until that stage is the one waiting on you — so the shape of the run
+is on screen before anything happens, and you can still read what the comparer
+produced while the writer is working. After the last approval the finished
+COMPARISON.md appears underneath, rendered inline with a download button.
+
+The terminal version is still there — `python main.py` asks for a folder and
+writes `COMPARISON.md` next to itself. It runs **straight through**: it turns
+`review.enabled` off at startup, because a terminal script has nobody to ask and
+would otherwise hang on the first pause. Both drive the same `doc_comparer`
+package and the same `agent_config.yaml`.
 
 `.env` is read automatically at startup (`load_config` calls `load_dotenv`), so
 nothing needs exporting. Anything already exported in your shell wins over the
@@ -101,6 +119,40 @@ or **Server folder** (a path on the machine running the app, handy locally).
 
 Scanned or image-only PDFs extract as empty pages; `list_documents` reports that
 count, so you can see it in the opening listing before the run gets far.
+
+## Reviewing as it goes
+
+The flow stops after the comparer and again after the writer. The stage that is
+waiting on you is the one whose panel lights up — `○ waiting`, `◐ running`,
+`◆ waiting for your review`, `● approved` — and its three buttons become live:
+
+| | What happens |
+|---|---|
+| **Approve** | The next stage runs on what the agent wrote. |
+| **Approve with edits** | Your text replaces the agent's in the scratchpad first. |
+| **Request revision** | The *same* stage runs again, seeing its own previous output plus your comments. |
+
+Editable files are the ones the **next** stage will actually read — the writer's
+`reads` globs at the first gate, the writer's own `writes` at the last. Anything
+else is shown for context but not for editing, because changing a file nobody
+downstream opens would be a change with no effect. That set is derived from the
+config, so granting the writer a new input makes it editable at the gate with no
+code change.
+
+A revision is not a fresh start. The stage is re-invoked with its own previous
+output seeded into the scratchpad — which matters most for the comparer, whose
+`reads` is empty, so without it the stage would be asked to fix a draft it could
+not see — and `review.revision_prompt` is prepended to its task prompt with your
+comments substituted in. Edit that prompt in the YAML like any other behaviour.
+
+Under the hood each gate is its own tiny node calling LangGraph's `interrupt()`.
+It is separate from the stage on purpose: LangGraph re-executes a node from the
+top when you resume it, so a gate living at the end of `deep_node` would re-run
+the whole deep agent every time you pressed Approve.
+
+To turn the gates off entirely — for a scripted or unattended run — set
+`review.enabled: false`. The graph keeps both nodes; they simply return nothing
+and route straight on, which is the linear flow the tests and `main.py` use.
 
 ## Skills
 
@@ -165,14 +217,31 @@ STAGES = ["comparer", "writer", "reviewer"]
 
 # ...in build_flow():
     g.add_node("reviewer", stage("reviewer"))
-    g.add_edge("writer", "reviewer")
-    g.add_edge("reviewer", END)     # was: g.add_edge("writer", END)
+    g.add_edge("review_report", "reviewer")   # was: review_report -> END
+    g.add_edge("reviewer", END)
 ```
 
 Nothing else changes: `deep_node` is generic, so the new stage gets the same
 fresh conversation, reads/writes contract, skill mounting and checkpointing as
 the other two. There is a test that builds exactly this three-stage graph and
 runs it end to end.
+
+Giving it a review gate of its own is three more lines, and the same three every
+time — a node, an edge in, and the conditional edge out:
+
+```python
+GATES = {"comparer": "review_compare", "writer": "review_report",
+         "reviewer": "review_review"}
+
+# ...in build_flow():
+    g.add_node("review_review", gate_node("reviewer", cfg))
+    g.add_edge("reviewer", "review_review")
+    g.add_conditional_edges("review_review", gate_route("reviewer", END),
+                            {"reviewer": "reviewer", END: END})
+```
+
+`gate_node` reads the role's `writes` for what to show and the next role's
+`reads` for what may be edited, so neither line names a file.
 
 Writing the graph out by hand rather than looping over a config list is
 deliberate. A stage that has to fan out, loop, or branch on what the last one
@@ -304,7 +373,7 @@ The corpus tests read PDFs from a `docs/` folder next to `main.py` and skip if
 it's empty — drop a couple of PDFs there if you want them to run. Everything
 else needs no model, workspace or network.
 
-**Verified** — 67 tests: config validation and env substitution, both provider
+**Verified** — 79 tests: config validation and env substitution, both provider
 branches configured, PDF extraction with page-accurate citations, truncation
 messages, name resolution, tools returning errors as text rather than raising,
 the reads/writes stage contract, **resuming a failed write stage without
@@ -314,6 +383,14 @@ to prove a subagent's skills are not the parent's — and **end-to-end runs of t
 real graph** with a scripted model: real deepagents middleware, real LangGraph,
 real tools, including a bad document name surfacing as an error line instead of
 killing the run.
+
+The review gates get their own file (`tests/test_review.py`, 12 tests): that the
+flow actually pauses, that the payload offers exactly the files the next stage
+reads, and that each of the three answers lands where it says it does — approve
+runs the writer, an edit reaches the writer's scratchpad, revise re-runs the
+comparer with the comments in its task prompt and its own `/questions.md` back
+in front of it, and `review.enabled: false` is the old linear path. The human is
+the only thing faked: each answer is a `Command(resume=...)`.
 
 **Not verified** — needs your workspace: that a Databricks or Azure endpoint
 responds, that the configured endpoint/deployment exists, that a real model

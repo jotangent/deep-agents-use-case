@@ -11,6 +11,14 @@ the shape lives in one readable place and a branch or a loop is an edit here
 rather than a new config feature. `ingest` is built in — it is the one node
 that is mechanism rather than behaviour. Adding a stage is an entry in
 `agents:` in agent_config.yaml plus a node and an edge below.
+
+Each stage is followed by a review gate: a node that shows the human what the
+stage wrote and waits. Approve continues, edits are merged into the scratchpad,
+and revise loops back to the same stage with the comments attached. The gate is
+its own node rather than a tail on `deep_node` because LangGraph re-runs a node
+from the top when you resume it — anything expensive sharing a node with an
+`interrupt()` would run twice. `review.enabled: false` makes every gate a
+no-op, which is what the terminal script uses.
 """
 
 from __future__ import annotations
@@ -21,6 +29,7 @@ from typing import Annotated, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 from .agent import build_agent, skill_files, stream
 from .corpus import Corpus
@@ -55,6 +64,7 @@ class FlowState(TypedDict):
     folder: str
     files: Annotated[dict, file_merge]
     stage_notes: Annotated[list[dict], operator.add]
+    reviews: Annotated[list[dict], operator.add]   # {"stage", "action", "comments"}
     report: str
 
 
@@ -74,6 +84,12 @@ def ingest_node(corpus: Corpus):
     return ingest
 
 
+def revisions(state: FlowState, role: str) -> list[dict]:
+    """The revise requests a human has made of this role, oldest first."""
+    return [r for r in (state.get("reviews") or [])
+            if r.get("stage") == role and r.get("action") == "revise"]
+
+
 def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
               library: dict[str, Skill] | None = None):
     """One deep agent as a graph node.
@@ -85,16 +101,29 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
     Mounted skills are stripped from the output even when a permissive `writes`
     glob would match them: they are an input to this stage, not its work, and
     the next stage mounts its own.
+
+    On a revise the stage is also seeded with its own previous `writes` and told
+    what the human asked for. The seeding is not optional: `comparer` has
+    `reads: []`, so without it the stage would be asked to revise a draft it
+    cannot see.
     """
     a = cfg["agents"][role]
 
     def node(state: FlowState) -> dict:
         agent = build_agent(cfg, corpus, model=model, role=role, library=library)
+        task, globs = a["task_prompt"], a["reads"]
+        if asked := revisions(state, role):
+            globs = [*globs, *a["writes"]]
+            # replace, not format: a revision_prompt is free text and may hold
+            # braces of its own. Only the latest round's comments are sent —
+            # earlier ones were already addressed in the files it is handed.
+            prompt = (cfg.get("review") or {}).get("revision_prompt", "")
+            task = prompt.replace("{comments}", asked[-1].get("comments", "")) + "\n\n" + task
         result = agent.invoke({
             "messages": [{"role": "user",
-                          "content": f"{a['task_prompt']}\n\n## This run\n{state['question']}"}],
+                          "content": f"{task}\n\n## This run\n{state['question']}"}],
             "files": {**skill_files(cfg, role, library),
-                      **select(state.get("files") or {}, a["reads"])},
+                      **select(state.get("files") or {}, globs)},
         })
         written = {p: d for p, d in select(result.get("files") or {}, a["writes"]).items()
                    if not is_mounted(p)}
@@ -107,19 +136,91 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
     return node
 
 
+def gate_node(role: str, cfg: dict, next_role: str | None = None):
+    """The human review gate that follows `role` — one node, deliberately tiny.
+
+    LangGraph re-executes a node from the top when you resume it, so everything
+    beside the `interrupt()` runs twice. That is the whole reason this is its
+    own node rather than a tail on `deep_node`: here, running twice costs a dict
+    comprehension.
+
+    The human is shown everything the stage wrote and may edit the subset the
+    NEXT stage will actually read — for the last gate, its own output. Both come
+    off the config, so no filename is written down here.
+    """
+    a = cfg["agents"][role]
+
+    def gate(state: FlowState) -> dict:
+        if not cfg["review"]["enabled"]:
+            return {}
+        files = state.get("files") or {}
+        shown = select(files, a["writes"])
+        globs = cfg["agents"][next_role]["reads"] if next_role else a["writes"]
+        answer = interrupt({
+            "stage": role,
+            "files": {p: d.get("content", "") for p, d in shown.items()},
+            "editable": sorted(select(shown, globs)),
+        })
+        out = {"reviews": [{"stage": role,
+                            "action": answer["action"],
+                            "comments": answer.get("comments", "")}]}
+        if edits := answer.get("files"):
+            out["files"] = {p: {**files[p], "content": t} for p, t in edits.items()}
+        return out
+
+    return gate
+
+
+def gate_route(role: str, next_node: str):
+    """Where a gate goes next: back to its own stage on revise, else onward."""
+    def route(state: FlowState) -> str:
+        last = (state.get("reviews") or [{}])[-1]
+        return role if last.get("action") == "revise" else next_node
+    return route
+
+
+def pending_review(flow, thread_id: str) -> dict | None:
+    """The interrupt payload if the flow is paused, else None.
+
+    `StateSnapshot.interrupts` is the flat view langgraph 1.2 added over
+    `.tasks[*].interrupts`; either would work, this one does not care which task
+    raised it.
+    """
+    snap = flow.get_state({"configurable": {"thread_id": thread_id}})
+    return snap.interrupts[0].value if snap.interrupts else None
+
+
 # The stages, in the order build_flow wires them. `ingest` is not here: it is
 # built in, and has no entry in `agents:`. Keep this in step with build_flow.
 STAGES = ["comparer", "writer"]
 
+# The review gate that follows each stage. Also in step with build_flow.
+GATES = {"comparer": "review_compare", "writer": "review_report"}
 
-def stage_names() -> list[str]:
-    """Every node of the parent graph, in order — what a front end labels."""
-    return ["ingest", *STAGES]
+
+def stage_names(cfg: dict | None = None) -> list[str]:
+    """Every node of the parent graph, in order — what a front end labels.
+
+    The gates are listed only when they can actually pause, so the breadcrumb
+    matches the run rather than the wiring. No cfg means no gates, which is the
+    shape `main.py` runs in.
+    """
+    gated = bool(cfg and (cfg.get("review") or {}).get("enabled"))
+    names = ["ingest"]
+    for role in STAGES:
+        names.append(role)
+        if gated and role in GATES:
+            names.append(GATES[role])
+    return names
 
 
 def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
                checkpointer=None, library: dict[str, Skill] | None = None):
-    """Compile the parent graph: START -> ingest -> comparer -> writer -> END.
+    """Compile the parent graph:
+
+        START -> ingest -> comparer -> review_compare -> writer -> review_report -> END
+                              ^             |              ^           |
+                              +-- revise ---+              +-- revise -+
 
     The checkpointer goes on the parent ONLY — each agent inherits it as a
     subgraph, and passing one to create_deep_agent too would open a second
@@ -127,8 +228,12 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     provider; `checkpointer` is injectable so a run can resume across builds;
     `library` is injectable so a test can mount skills from a tmp folder.
 
-    The graph is linear on purpose, and spelled out below. A stage that should
-    fan out or loop is a branch to add here — the node building, the
+    The gates are always wired; `review.enabled` decides whether they pause. A
+    disabled gate returns nothing and routes straight on, so the graph is the
+    old linear one with two extra no-ops in it.
+
+    The shape is spelled out below rather than looped over. A stage that should
+    fan out or branch is an edge to add here — the node building, the
     reads/writes contract and the skill mounting are already per-role, so it is
     an edge and a node, not a rewrite.
     """
@@ -142,16 +247,26 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     g.add_node("ingest", ingest_node(corpus))
     g.add_node("comparer", stage("comparer"))
     g.add_node("writer", stage("writer"))
+    g.add_node("review_compare", gate_node("comparer", cfg, "writer"))
+    g.add_node("review_report", gate_node("writer", cfg))
 
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "comparer")
-    g.add_edge("comparer", "writer")
-    g.add_edge("writer", END)
+    g.add_edge("comparer", "review_compare")
+    g.add_conditional_edges("review_compare", gate_route("comparer", "writer"),
+                            {"comparer": "comparer", "writer": "writer"})
+    g.add_edge("writer", "review_report")
+    g.add_conditional_edges("review_report", gate_route("writer", END),
+                            {"writer": "writer", END: END})
 
     return g.compile(checkpointer=checkpointer or MemorySaver())
 
 
 def run_flow(flow, question: str, cfg: dict, renderer: Renderer) -> dict:
-    """Stream the flow, rendering live, and return the final parent state."""
-    return stream(flow, {"question": question, "files": {}, "stage_notes": []},
-                  cfg, renderer)
+    """Stream the flow, rendering live, and return the final parent state.
+
+    Returns as soon as a gate pauses, too — ask `pending_review` which it was,
+    and resume by streaming a `Command(resume=...)` on the same thread_id.
+    """
+    return stream(flow, {"question": question, "files": {}, "stage_notes": [],
+                         "reviews": []}, cfg, renderer)
