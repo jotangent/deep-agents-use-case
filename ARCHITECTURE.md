@@ -540,7 +540,191 @@ events `stream()` produces and prints a readable trace.
 
 ---
 
-## 4. `skills/` — the library
+## 4. The loops at runtime
+
+Sections 1-3 describe what the parts *are*. This is what actually happens when
+you press go: three nested loops, two isolation boundaries, and one exit
+condition.
+
+The traces below are illustrative — turn counts vary with the model and the
+corpus. The *shape* is what matters.
+
+### The loop every agent runs
+
+Parent or subagent, deepagents runs the same loop:
+
+```python
+while True:
+    response = model.invoke(messages)        # one "turn"
+    messages.append(response)
+
+    if not response.tool_calls:              # <-- THE ONLY EXIT
+        break
+
+    for call in response.tool_calls:         # parallel if several were emitted
+        messages.append(ToolMessage(execute(call)))
+```
+
+Three consequences, all of which show up in the traces below:
+
+- **The exit is "the model replied with no tool calls."** Not "the todos are
+  done", not "the file was written". An agent that writes `/COMPARISON.md` and
+  then calls one more tool keeps going. This is why `TodoListMiddleware` insists
+  the final answer goes in a message *after* the last `write_todos` call.
+- **Messages only grow.** Every tool result stays in context for the rest of the
+  loop, so a `read_document` returning 25 pages costs those tokens on every
+  subsequent turn — not once. That pressure is what `document-triage` exists to
+  relieve, and what `docs.max_read_pages` bounds.
+- **`run.recursion_limit` counts graph steps, not turns.** One model call plus
+  one tool batch is roughly two steps, so the default 200 is about 100 turns. It
+  is a runaway guard, not a budget to sit near.
+
+### Loop 1 — `comparer`
+
+Tools in scope: the three document tools, the seven scratchpad tools,
+`write_todos`, and `task`.
+
+```
+turn 1   write_todos([survey, frame, delegate, handoff])
+turn 2   read_file("/skills/comparer/document-triage/SKILL.md")   <- skill body
+turn 3   list_documents()
+turn 4   read_document("NIST.AI.100-1", 1, 6)
+         read_document("Model-AI-Governance-...", 1, 6)           <- same turn
+turn 5   write_file("/survey.md", ...)
+turn 6   write_todos([done survey, doing frame, ...])
+turn 7   write_file("/questions.md", ...)
+turn 8   task(doc-analyst, "NIST.AI.100-1 ... Q1-Q5 ... /notes/NIST.AI.100-1.md")
+         task(doc-analyst, "Model-AI-... ... Q1-Q5 ... /notes/Model-AI-....md")
+              ^ BOTH calls in ONE turn -- that is what makes them concurrent
+              ^ the turn blocks until both nested loops finish
+turn 9   read_file("/skills/comparer/handoff-notes/SKILL.md")
+turn 10  write_file("/handoff.md", ...)
+turn 11  AIMessage, no tool calls -> EXIT
+```
+
+The expensive turn is 8, and note what comes back from it: about twenty lines of
+text. The comparer never sees a page of either PDF from the delegation — that is
+the context isolation being paid for.
+
+`agent_config.yaml` says *"spawn one `doc-analyst` per document, together so they
+run concurrently"*, and that wording is load-bearing: it asks the model to emit
+both `task` calls in a single response. Two separate turns would serialize them.
+
+### Loop 2 — `doc-analyst` (one per document, nested)
+
+The whole of this loop runs *inside* turn 8 above. From the comparer's point of
+view `task(...)` is one tool call that takes a while and returns ten lines.
+
+```
+turn 1   read_file("/skills/doc-analyst/document-triage/SKILL.md")
+         read_file("/skills/doc-analyst/evidence-citations/SKILL.md")
+turn 2   list_documents()
+turn 3   search_documents("risk (management|assessment)", "NIST.AI.100-1")
+turn 4   read_document("NIST.AI.100-1", 12, 19)
+turn 5   search_documents("govern|accountab", "NIST.AI.100-1")
+turn 6   read_document("NIST.AI.100-1", 24, 31)
+  ...    (search -> read, once per question)
+turn 12  write_file("/notes/NIST.AI.100-1.md", ...)
+turn 13  AIMessage, 10 lines -> EXIT
+              ^ this text becomes the ToolMessage the comparer reads
+```
+
+Fresh context window; cannot see the comparer's conversation; shares the same
+`files` dict, which is how the notes get back.
+
+**Search, then read only the hits** is the shape `document-triage` teaches.
+Reading a 60-page policy document front to back would fill the window before
+question three.
+
+### Loop 3 — `writer`
+
+A separate graph node, so a separate invocation with a fresh message list,
+seeded with the comparer's files filtered by the `writer.reads` globs.
+
+```
+turn 1   write_todos([read notes, settle disputes, write report])
+turn 2   read_file("/skills/writer/comparison-report/SKILL.md")
+         read_file("/skills/writer/evidence-citations/SKILL.md")
+turn 3   ls("/")                       <- survey, questions, notes/*, handoff
+turn 4   read_file("/handoff.md")
+turn 5   read_file("/notes/NIST.AI.100-1.md")
+         read_file("/notes/Model-AI-Governance-....md")
+turn 6   read_file("/survey.md"); read_file("/questions.md")
+
+         -- the part only this agent can do --
+turn 7   search_documents("third.part(y|ies) audit", "NIST.AI.100-1")
+turn 8   read_document("NIST.AI.100-1", 33, 36)     <- settling a dispute
+                                                       against the SOURCE
+turn 9   write_file("/COMPARISON.md", ...)
+turn 10  AIMessage -> EXIT
+```
+
+Turns 7-8 are why the writer keeps the document tools. Without them it can only
+report *"analyst A said X, analyst B said Y"* — the notes become the evidence,
+which is exactly what `evidence-citations` forbids.
+
+### How the three nest
+
+```
+flow.stream()
+|
++- ingest                       no model, no loop, one function call
+|
++- compare  ----------------------------------------- node
+|   \- comparer loop (~11 turns)
+|        \- turn 8: task x2
+|             +- doc-analyst loop (~13 turns)   <- own context window
+|             \- doc-analyst loop (~15 turns)   <- own context window
+|
++- write  ------------------------------------------- node
+    \- writer loop (~10 turns)                  <- fresh conversation
+```
+
+Two different isolation mechanisms, and the difference matters:
+
+| Boundary | Mechanism | Nested how | What crosses |
+|---|---|---|---|
+| `comparer` ↔ `doc-analyst` | the `task` tool | in time — parent blocks | the task description in; a ≤10-line return value out; `files` shared throughout |
+| `compare` ↔ `write` | a graph edge | sequentially — nothing blocks | only the `files` the `reads`/`writes` globs select |
+
+The second boundary is the stricter one. The comparer at least receives a return
+value from each analyst. The writer receives **nothing** from the comparer except
+the scratchpad — which is why `/handoff.md` is mandatory rather than nice to
+have, and why `agent_config.yaml` spends a whole prompt section on it.
+
+### Reading it in the terminal
+
+`renderer.py` maps onto the loop directly, so a live run is legible as turns:
+
+```
+┌ PLAN ───────────────      write_todos fired; ● ◐ ○ are todo statuses
+◆ read_document(...)        a document tool call
+▤ scratchpad created ...    a change to the files dict
+💭 ...                      an AIMessage with text but no tool calls
+⇗ DELEGATE → doc-analyst    a task call — a nested loop is starting
+  │ ...                     indent = namespace depth = you are inside it
+⇙ returned from ...         the nested loop exited; N chars came back
+```
+
+Every `◆` is one entry in a tool-call batch; every `💭` is a turn that called
+nothing, and the last `💭` of a stage is that loop's exit.
+
+### Two knobs that change loop shape
+
+- **Skills trade a turn for tokens.** Only a skill's name and description sit in
+  the system prompt; the body arrives by `read_file`. Turn 2 of every loop above
+  is that overhead — one extra round trip, bought in exchange for not carrying
+  four full procedures in context for the whole run. Each agent loads two, so
+  the trade pays.
+- **`docs.max_read_pages` is a loop-shape control, not just a truncation guard.**
+  When `read_document` truncates it tells the model where to resume, turning one
+  enormous turn into several bounded ones. Lower it and analysts take more,
+  smaller turns; raise it and they take fewer, fatter ones that crowd the
+  context. Worth tuning if analysts run out of room before their last question.
+
+---
+
+## 5. `skills/` — the library
 
 Four skills, each a folder with one `SKILL.md`. They hold the *procedural*
 knowledge that used to bloat the prompts: long, referenced occasionally, and
@@ -567,7 +751,7 @@ it up, `_normalize()` validates the reference, and `skill_files()` mounts it.
 
 ---
 
-## 5. How to extend it
+## 6. How to extend it
 
 | You want to | Do this |
 |---|---|
