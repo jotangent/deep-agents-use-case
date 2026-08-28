@@ -18,7 +18,7 @@ import yaml
 
 from doc_comparer import load_config
 from doc_comparer.config import _normalize
-from doc_comparer.paths import AGENTS_DIR, CONFIG_PATH
+from doc_comparer.config import AGENTS_DIR, CONFIG_PATH
 
 from tests.unit.test_skills import write_skill
 
@@ -156,7 +156,7 @@ def test_load_config_reads_skills_from_the_given_folder(tmp_path):
     ("prod-v2",    "",   None),           # must not leak into the request body
 ])
 def test_azure_model_name(deployment, model, expect_name):
-    from doc_comparer.core.model import _azure_model_name
+    from doc_comparer.model import _azure_model_name
 
     assert _azure_model_name({"deployment": deployment, "model": model}).get("model") == expect_name
 
@@ -166,7 +166,7 @@ def test_no_sampling_params_are_sent(cfg, monkeypatch):
     an explicit temperature is rejected by reasoning models on both providers."""
     from langchain_core.messages import HumanMessage
 
-    from doc_comparer.core.model import make_model
+    from doc_comparer.model import make_model
 
     monkeypatch.setenv("AZURE_OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")

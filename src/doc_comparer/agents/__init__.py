@@ -20,7 +20,7 @@ agent's skills, and `AGENTS` in registry.py, which is how the graph reaches them
 
 from __future__ import annotations
 
-from ..core.skills import Skill, load_library, mount, resolve
+from ..skills import Skill, load_library, mount, resolve
 
 
 def skill_files(cfg: dict, role: str | None = None,
@@ -52,7 +52,7 @@ def studio_inputs():
     import os
 
     from ..config import load_config
-    from ..shared.tools.corpus import Corpus
+    from ..corpus import Corpus
 
     cfg = load_config()
     folder = os.environ.get("DOC_FOLDER")

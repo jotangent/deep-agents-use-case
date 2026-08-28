@@ -8,9 +8,9 @@ alike.
 
 from __future__ import annotations
 
-from ...core.model import make_model
-from ...core.skills import Skill, source_path
-from ...shared.tools.corpus import Corpus, make_doc_tools
+from ...model import make_model
+from ...skills import Skill, source_path
+from ...corpus import Corpus, make_doc_tools
 from .middleware import MIDDLEWARE
 from .subagents.doc_analyst.tools import TOOLS as DOC_ANALYST_TOOLS
 from .tools import TOOLS

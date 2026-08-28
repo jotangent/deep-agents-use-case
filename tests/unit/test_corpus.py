@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from doc_comparer import Corpus, make_doc_tools
-from doc_comparer.paths import REPO_ROOT
+from doc_comparer.config import REPO_ROOT
 
 
 @pytest.fixture(scope="module")

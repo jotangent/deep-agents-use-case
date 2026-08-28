@@ -19,13 +19,26 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from dotenv import load_dotenv
 
-from .core.skills import Skill, load_library, resolve
-from .paths import AGENTS_DIR, CONFIG_PATH, ENV_PATH
+if TYPE_CHECKING:
+    from .skills import Skill
+
+# ── where things are on disk ───────────────────────────────────────────────
+# Resolved from this file's own location. These are the constants that break
+# silently: a wrong parent count does not raise at import time, it resolves to a
+# directory that is not there, and the failure surfaces as a missing config or a
+# report written into the wrong folder.
+
+PACKAGE_DIR = Path(__file__).resolve().parent          # src/doc_comparer
+REPO_ROOT = PACKAGE_DIR.parent.parent                  # repo/
+CONFIG_PATH = REPO_ROOT / "config.yaml"
+ENV_PATH = REPO_ROOT / ".env"
+AGENTS_DIR = PACKAGE_DIR / "agents"
+SHARED_SKILLS_DIR = PACKAGE_DIR / "shared" / "skills"
 
 _ENV = re.compile(r"\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}")
 
@@ -90,6 +103,8 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
     The stages themselves are NOT declared here — `doc_comparer/graph.py` wires
     the graph by hand. This map only says what each stage is.
     """
+    from .skills import load_library, resolve
+
     library = load_library() if library is None else library
 
     for role, a in cfg["agents"].items():
@@ -137,6 +152,8 @@ def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
     `agents_dir` is injectable for the same reason `skills_roots` is: a test can
     point the loader at a throwaway tree.
     """
+    from .skills import load_library
+
     load_dotenv(ENV_PATH, override=False)
 
     def sub(v: Any) -> Any:
@@ -172,3 +189,24 @@ def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
     rv["enabled"] = str(rv.get("enabled", False)).lower() in ("1", "true", "yes", "on")
     rv.setdefault("revision_prompt", DEFAULT_REVISION_PROMPT)
     return _normalize(cfg, load_library(skills_roots))
+
+
+# ── tracing ────────────────────────────────────────────────────────────────
+
+def setup_langsmith(cfg: dict) -> str:
+    """Enable tracing from env vars. LangChain auto-instruments from these, so
+    turning tracing on is a config change, not a code change — nothing here
+    imports langsmith.
+
+    Note: trace payloads carry tool outputs, i.e. document text, to LangSmith's
+    servers. Fine for public policy PDFs; check before using private documents.
+    """
+    if not cfg.get("enabled"):
+        os.environ["LANGSMITH_TRACING"] = "false"
+        return "off (disabled in config)"
+    if not os.environ.get("LANGSMITH_API_KEY"):
+        os.environ["LANGSMITH_TRACING"] = "false"
+        return "off (LANGSMITH_API_KEY not set)"
+    os.environ["LANGSMITH_TRACING"] = "true"
+    os.environ["LANGSMITH_PROJECT"] = cfg.get("project", "doc-comparer")
+    return f"on -> project {cfg.get('project')}"

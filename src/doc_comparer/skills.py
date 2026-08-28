@@ -42,7 +42,7 @@ from pathlib import Path
 
 import yaml
 
-from ..paths import AGENTS_DIR, SHARED_SKILLS_DIR
+from .config import AGENTS_DIR, SHARED_SKILLS_DIR
 
 MOUNT = "/skills"
 

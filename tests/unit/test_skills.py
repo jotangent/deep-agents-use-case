@@ -17,7 +17,7 @@ import pytest
 
 from doc_comparer import load_config, load_library, mount, resolve, skill_files
 from doc_comparer.config import _normalize
-from doc_comparer.core.skills import is_mounted, source_path
+from doc_comparer.skills import is_mounted, source_path
 
 
 @pytest.fixture(scope="module")

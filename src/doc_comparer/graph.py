@@ -23,17 +23,57 @@ no-op, which is what the terminal script uses.
 
 from __future__ import annotations
 
+import operator
+from fnmatch import fnmatch
+from typing import Annotated, TypedDict
+
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .agents import skill_files
 from .agents.registry import AGENTS
-from .core.skills import Skill, is_mounted
-from .core.stream import stream
-from .io.renderer import Renderer
-from .shared.tools.corpus import Corpus
-from .state import FlowState, select
+from .corpus import Corpus
+from .renderer import Renderer
+from .skills import Skill, is_mounted
+
+
+# ── what crosses a stage boundary ──────────────────────────────────────────
+
+def file_merge(left: dict | None, right: dict | None) -> dict:
+    """Merge one stage's file writes into the scratchpad.
+
+    Matches deepagents' delta semantics, including a None value DELETING the
+    key. A plain dict channel would let each stage clobber the last one's work.
+    """
+    merged = dict(left or {})
+    for path, data in (right or {}).items():
+        if data is None:
+            merged.pop(path, None)
+        else:
+            merged[path] = data
+    return merged
+
+
+class FlowState(TypedDict):
+    """What crosses a stage boundary — and nothing more.
+
+    The Corpus is deliberately absent: it is megabytes of extracted PDF text
+    and would land in every checkpoint. Only `folder` is kept, which is enough
+    to rebuild it deterministically with no model and no network.
+    """
+
+    question: str
+    folder: str
+    files: Annotated[dict, file_merge]
+    stage_notes: Annotated[list[dict], operator.add]
+    reviews: Annotated[list[dict], operator.add]   # {"stage", "action", "comments"}
+    report: str
+
+
+def select(files: dict, globs: list[str]) -> dict:
+    """The files matching any of `globs` — the contract between two stages."""
+    return {p: d for p, d in files.items() if any(fnmatch(p, g) for g in globs)}
 
 
 def ingest_node(corpus: Corpus):
@@ -247,3 +287,39 @@ def studio_flow():
     from .agents import studio_inputs
 
     return build_flow(*studio_inputs())
+
+
+# ── streaming a run ────────────────────────────────────────────────────────
+
+def stream(graph, inputs, cfg: dict, renderer: Renderer) -> dict:
+    """Stream any graph, rendering live, and return the final top-level state.
+
+    `subgraphs=True` is what makes a staged agent's work visible: events from
+    inside a node-invoked agent surface here with a namespace, which the
+    renderer turns into a stage banner and an indent.
+    """
+    final = {}
+    for event in graph.stream(
+        inputs,
+        config={"recursion_limit": cfg.get("recursion_limit", 200),
+                "configurable": {"thread_id": cfg.get("thread_id", "compare")}},
+        stream_mode=["updates", "values"],
+        subgraphs=True,
+    ):
+        ns, mode, payload = event if len(event) == 3 else ((), "updates", event[-1])
+        if mode == "updates":
+            renderer.handle(ns, payload)
+        elif mode == "values" and not ns and isinstance(payload, dict):
+            final = payload
+    return final
+
+
+def run(agent, question: str, cfg: dict, renderer: Renderer,
+        files: dict | None = None) -> dict:
+    """Stream one bare deep agent, without the flow around it.
+
+    `files` seeds the scratchpad — pass `skill_files(cfg, role)` here if the
+    agent was built with skills, or they will not be in the prompt.
+    """
+    return stream(agent, {"messages": [{"role": "user", "content": question}],
+                          "files": files or {}}, cfg, renderer)

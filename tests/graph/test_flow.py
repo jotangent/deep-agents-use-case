@@ -20,7 +20,7 @@ from doc_comparer import (
     load_library, make_doc_tools, run_flow, select, stage_names,
 )
 from doc_comparer.graph import deep_node, ingest_node
-from doc_comparer.core.skills import is_mounted
+from doc_comparer.skills import is_mounted
 
 from tests.helpers import (
     Scripted, blank_corpus, call, comparer_script, f, models, writer_script,

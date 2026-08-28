@@ -45,8 +45,8 @@ from doc_comparer import (
     STAGES, Corpus, Renderer, build_flow, load_config, pending_review, run_flow,
     setup_langsmith, stage_names, stream,
 )
-from doc_comparer.io.renderer import MARKS
-from doc_comparer.paths import REPO_ROOT
+from doc_comparer.renderer import MARKS
+from doc_comparer.config import REPO_ROOT
 
 REPORT_NAME = "/COMPARISON.md"
 

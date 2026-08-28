@@ -15,7 +15,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from doc_comparer import AGENTS, Corpus, Renderer, load_config, load_library, run, skill_files
-from doc_comparer.paths import REPO_ROOT
+from doc_comparer.config import REPO_ROOT
 
 from tests.helpers import Capturing, Scripted, blank_corpus, call
 
