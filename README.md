@@ -401,16 +401,22 @@ carry:
 ```yaml
 model:
   databricks: databricks-claude-haiku-4-5
-  azure_openai: gpt-5-mini
+  azure_openai: gpt-5
 ```
 
 A name per provider, not a bare string: `databricks-claude-sonnet-4-5` means
 nothing to Azure, and the point of `MODEL_PROVIDER` is that flipping it alone
 keeps the app running. Omit the block, or omit one provider's line, and that
 agent falls back to `DATABRICKS_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` from
-`.env`. The shipped tree shows both: `writer` names a cheaper model on each
-side, `comparer` names none. A key that is not a provider name — `azure:` — is
+`.env`. The shipped tree shows both: `writer` names its own on each side,
+`comparer` names none. A key that is not a provider name — `azure:` — is
 rejected at load, naming the agent, rather than silently falling back.
+
+**Every name has to exist on the provider it names.** Nothing validates that at
+load time — it cannot, without calling the provider — so a deployment or
+endpoint that was never created fails at the first call of *that stage*, after
+the earlier ones have already run and been paid for. Check yours first:
+`databricks serving-endpoints list`, or in Azure AI Foundry under Deployments.
 
 ### 3. Databricks or Azure OpenAI
 

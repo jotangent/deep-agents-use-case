@@ -10,12 +10,16 @@ skills: [comparison-report, evidence-citations]
 
 # Optional. The model this agent uses, per provider — the provider itself comes
 # from MODEL_PROVIDER in .env. Omit the block, or omit one provider's line, to
-# fall back to DATABRICKS_ENDPOINT / AZURE_OPENAI_DEPLOYMENT. This stage settles
-# disputes already framed for it, so it runs on the cheaper model of the pair —
-# the comparer next door omits the block and demonstrates the fallback.
+# fall back to DATABRICKS_ENDPOINT / AZURE_OPENAI_DEPLOYMENT.
+#
+# Every name here must EXIST on the provider it names — an Azure deployment that
+# was never created 404s the moment this stage starts, having let the comparer
+# run first. `gpt-5` is the deployment this repo's resource actually has; check
+# yours before naming another. The comparer next door omits the block entirely
+# and demonstrates the fallback.
 model:
   databricks: databricks-claude-haiku-4-5
-  azure_openai: gpt-5-mini
+  azure_openai: gpt-5
 
 # One directory name per subagent, under subagents/. This agent spawns none.
 subagents: []
