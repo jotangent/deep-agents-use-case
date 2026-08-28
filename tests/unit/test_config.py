@@ -118,27 +118,24 @@ def test_an_agent_missing_its_prompt_is_rejected(tmp_path):
         load_config(agents_dir=agents)
 
 
-def test_load_config_reads_skills_from_the_given_folder(tmp_path):
-    """Points the loader at a throwaway library and a throwaway agents tree,
-    which is also how a project reusing this pattern would relocate them."""
-    write_skill(tmp_path / "lib", "tmp-skill")
+def test_agents_dir_relocates_the_agents_and_their_skills(tmp_path):
+    """One injectable, not two: skills resolve inside an agent's own directory,
+    so pointing the loader at a throwaway tree relocates the whole lot."""
     agents = tmp_path / "agents"
     shutil.copytree(AGENTS_DIR, agents)
-    for role, skills in (("comparer", []), ("writer", ["tmp-skill"])):
-        path = agents / role / "agent.yaml"
-        spec = yaml.safe_load(path.read_text())
-        spec["skills"] = skills
-        path.write_text(yaml.safe_dump(spec))
-    sub = agents / "comparer" / "subagents" / "doc_analyst" / "subagent.yaml"
-    spec = yaml.safe_load(sub.read_text())
-    spec["skills"] = []
-    sub.write_text(yaml.safe_dump(spec))
+    write_skill(agents / "writer" / "skills", "tmp-skill")
+    path = agents / "writer" / "agent.yaml"
+    spec = yaml.safe_load(path.read_text())
+    spec["skills"] = ["tmp-skill"]
+    path.write_text(yaml.safe_dump(spec))
 
-    cfg = load_config(CONFIG_PATH, tmp_path / "lib", agents_dir=agents)
-    assert cfg["agents"]["writer"]["skills"] == ["tmp-skill"]
-    # and the shipped agents, whose skills are NOT in that library, are rejected
-    with pytest.raises(ValueError, match="unknown skill"):
-        load_config(CONFIG_PATH, tmp_path / "lib")
+    assert load_config(agents_dir=agents)["agents"]["writer"]["skills"] == ["tmp-skill"]
+
+    # and a name with no folder behind it is rejected, naming the path
+    spec["skills"] = ["not-there"]
+    path.write_text(yaml.safe_dump(spec))
+    with pytest.raises(ValueError, match=r"agents\.writer: unknown skill 'not-there'"):
+        load_config(agents_dir=agents)
 
 
 # ── azure model rules ──────────────────────────────────────────────────────

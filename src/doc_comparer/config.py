@@ -8,6 +8,7 @@ leaves as one merged dict. Callers see the merged shape and nothing else:
     cfg["agents"][role]["system_prompt"]   <- that agent's prompt.md
     cfg["agents"][role]["task_prompt"]     <- its agent.yaml `task:`
     cfg["agents"][role]["reads"] / ["writes"] / ["skills"] / ["model"]
+    cfg["agents"][role]["subagent_dirs"]   <- spec name -> its directory
     cfg["agents"][role]["subagents"]       <- one dict per subagents/<dir>/
 
 Keeping that shape is what lets graph.py, the diagram and both front ends stay
@@ -18,13 +19,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import yaml
 from dotenv import load_dotenv
-
-if TYPE_CHECKING:
-    from .skills import Skill
 
 # ── where things are on disk ───────────────────────────────────────────────
 # Resolved from this file's own location. These are the constants that break
@@ -37,7 +34,6 @@ REPO_ROOT = PACKAGE_DIR.parent.parent                  # repo/
 CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_PATH = REPO_ROOT / ".env"
 AGENTS_DIR = PACKAGE_DIR / "agents"
-SHARED_SKILLS_DIR = PACKAGE_DIR / "shared" / "skills"
 
 # Used only when `review:` names no revision_prompt of its own. The shipped
 # config.yaml has a fuller one; this is the floor, so a stage asked to revise is
@@ -73,8 +69,13 @@ def _load_agent(folder: Path) -> dict:
     a["task_prompt"] = a.pop("task", "")
     # `subagents:` names directories; the specs themselves are read from them,
     # so a subagent cannot be declared in one place and defined in another.
-    a["subagents"] = [_load_subagent(folder / "subagents" / name)
-                      for name in (a.get("subagents") or [])]
+    dirs = list(a.get("subagents") or [])
+    a["subagents"] = [_load_subagent(folder / "subagents" / d) for d in dirs]
+    # The spec name is hyphenated (`doc-analyst`), its directory is not
+    # (`doc_analyst`), and the skills loader needs the mapping. It goes on the
+    # AGENT: anything left on a subagent spec is passed straight through to
+    # create_deep_agent, which would reject an unknown key.
+    a["subagent_dirs"] = {s["name"]: d for s, d in zip(a["subagents"], dirs)}
     return a
 
 
@@ -90,19 +91,17 @@ def _load_subagent(folder: Path) -> dict:
     return spec
 
 
-def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
+def _normalize(cfg: dict, agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Fill in defaults and validate the cross-references.
 
     Names are checked here rather than at run time, because a typo would
     otherwise surface minutes into a paid run: a subagent missing a required
-    key, or anyone naming a skill that is not in the library.
+    key, or anyone naming a skill with no folder behind it.
 
     The stages themselves are NOT declared here — `doc_comparer/graph.py` wires
     the graph by hand. This map only says what each stage is.
     """
-    from .skills import load_library, resolve
-
-    library = load_library() if library is None else library
+    from .skills import read_skills, skills_dir
 
     for role, a in cfg["agents"].items():
         missing = [k for k in ("system_prompt", "task_prompt") if not a.get(k)]
@@ -112,6 +111,7 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
         a.setdefault("writes", ["/*"])
         a.setdefault("subagents", [])
         a.setdefault("skills", [])
+        dirs = a.setdefault("subagent_dirs", {})
         # Per-agent model overrides fall back to the top-level model block, so
         # an agent only names the keys it wants to change.
         a["model"] = {**cfg["model"], **(a.get("model") or {})}
@@ -123,19 +123,21 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
                 raise ValueError(f"agents.{role}.subagents[{i}] missing: "
                                  f"{', '.join(missing)}")
             sub.setdefault("skills", [])
+            name = sub["name"]
             try:
-                resolve(sub["skills"], library)
+                read_skills(skills_dir(role, agents_dir, dirs.get(name, name)),
+                            sub["skills"])
             except ValueError as e:
-                raise ValueError(f"agents.{role}.subagents.{sub['name']}: {e}") from e
+                raise ValueError(f"agents.{role}.subagents.{name}: {e}") from e
         try:
-            resolve(a["skills"], library)
+            read_skills(skills_dir(role, agents_dir), a["skills"])
         except ValueError as e:
             raise ValueError(f"agents.{role}: {e}") from e
 
     return cfg
 
 
-def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
+def load_config(path: str | Path = CONFIG_PATH, *,
                 agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Load config.yaml and every agent directory into one merged dict.
 
@@ -145,11 +147,9 @@ def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
     the environment. .env is loaded here so they are there when they do;
     override=False means anything already exported in the shell wins.
 
-    `agents_dir` is injectable for the same reason `skills_roots` is: a test can
-    point the loader at a throwaway tree.
+    `agents_dir` is injectable so a test can point the loader at a throwaway
+    tree — skills are resolved inside it too, so that relocates the whole lot.
     """
-    from .skills import load_library
-
     load_dotenv(ENV_PATH, override=False)
 
     cfg: dict = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -175,7 +175,7 @@ def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
     rv = cfg.setdefault("review", {})
     rv["enabled"] = str(rv.get("enabled", False)).lower() in ("1", "true", "yes", "on")
     rv.setdefault("revision_prompt", DEFAULT_REVISION_PROMPT)
-    return _normalize(cfg, load_library(skills_roots))
+    return _normalize(cfg, agents_dir)
 
 
 # ── tracing ────────────────────────────────────────────────────────────────

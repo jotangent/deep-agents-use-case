@@ -33,11 +33,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .agent import build_agent
-from .agents import skill_files
 from .config import load_config
 from .corpus import Corpus
 from .renderer import Renderer
-from .skills import Skill, is_mounted
+from .skills import is_mounted, skill_files
 
 
 # ── what crosses a stage boundary ──────────────────────────────────────────
@@ -95,8 +94,7 @@ def revisions(state: FlowState, role: str) -> list[dict]:
             if r.get("stage") == role and r.get("action") == "revise"]
 
 
-def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
-              library: dict[str, Skill] | None = None):
+def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None):
     """One deep agent as a graph node.
 
     Invokes it with a fresh message list, its mounted skills, and the files its
@@ -127,7 +125,7 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
         result = agent.invoke({
             "messages": [{"role": "user",
                           "content": f"{task}\n\n## This run\n{state['question']}"}],
-            "files": {**skill_files(cfg, role, library),
+            "files": {**skill_files(cfg, role),
                       **select(state.get("files") or {}, globs)},
         })
         written = {p: d for p, d in select(result.get("files") or {}, a["writes"]).items()
@@ -221,7 +219,7 @@ def stage_names(cfg: dict | None = None) -> list[str]:
 
 
 def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
-               checkpointer=None, library: dict[str, Skill] | None = None):
+               checkpointer=None):
     """Compile the parent graph:
 
         START -> ingest -> comparer -> review_compare -> writer -> review_report -> END
@@ -231,8 +229,8 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     The checkpointer goes on the parent ONLY — each agent inherits it as a
     subgraph, and passing one to create_deep_agent too would open a second
     namespace. `models` maps a role to a model instance so tests need no
-    provider; `checkpointer` is injectable so a run can resume across builds;
-    `library` is injectable so a test can mount skills from a tmp folder.
+    provider, and `checkpointer` is injectable so a run can resume across
+    builds.
 
     The gates are always wired; `review.enabled` decides whether they pause. A
     disabled gate returns nothing and routes straight on, so the graph is the
@@ -246,8 +244,7 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     models = models or {}
 
     def stage(role: str):
-        return deep_node(role, cfg, corpus=corpus,
-                         model=models.get(role), library=library)
+        return deep_node(role, cfg, corpus=corpus, model=models.get(role))
 
     g = StateGraph(FlowState)
     g.add_node("ingest", ingest_node(corpus))

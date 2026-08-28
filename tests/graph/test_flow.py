@@ -17,7 +17,7 @@ from langgraph.graph import END, START, StateGraph
 
 from doc_comparer import (
     AGENTS, Corpus, FlowState, Renderer, build_flow, file_merge, load_config,
-    load_library, run_flow, select, stage_names,
+    run_flow, select, stage_names,
 )
 from doc_comparer.graph import deep_node, ingest_node
 from doc_comparer.skills import is_mounted
@@ -32,11 +32,6 @@ from tests.helpers import (
 @pytest.fixture(scope="module")
 def corpus(tmp_path_factory) -> Corpus:
     return Corpus(blank_corpus(tmp_path_factory.mktemp("pdfs")), {})
-
-
-@pytest.fixture(scope="module")
-def library() -> dict:
-    return load_library()
 
 
 @pytest.fixture(scope="module")
@@ -286,7 +281,7 @@ def test_renderer_banners_each_stage_and_keeps_todays_indent(corpus, cfg, capsys
 
 # ── mounted skills are an input to a stage, not its output ─────────────────
 
-def test_the_mount_never_crosses_a_stage_boundary(corpus, cfg, library, capsys):
+def test_the_mount_never_crosses_a_stage_boundary(corpus, cfg, capsys):
     """Skills are an input to a stage, not its work: they must not land in the
     checkpointed scratchpad, and must not be reported as files the agent made."""
     scripts = {
@@ -297,7 +292,7 @@ def test_the_mount_never_crosses_a_stage_boundary(corpus, cfg, library, capsys):
             call("write_file", {"file_path": "/COMPARISON.md", "content": "# C"}, "2"),
             AIMessage(content="done")]),
     }
-    flow = build_flow(cfg, corpus, models=scripts, library=library)
+    flow = build_flow(cfg, corpus, models=scripts)
     final = run_flow(flow, "go", {"recursion_limit": 40, "thread_id": "t-skills"},
                      Renderer({"show_thinking": True, "truncate": 120}))
 

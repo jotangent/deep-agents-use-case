@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from doc_comparer import Corpus, Renderer, load_config, build_agent, load_library, run, skill_files
+from doc_comparer import Corpus, Renderer, build_agent, load_config, run, skill_files
 from doc_comparer.config import REPO_ROOT
 
 from tests.helpers import Capturing, Scripted, blank_corpus, call
@@ -23,11 +23,6 @@ from tests.helpers import Capturing, Scripted, blank_corpus, call
 @pytest.fixture(scope="module")
 def cfg() -> dict:
     return load_config()
-
-
-@pytest.fixture(scope="module")
-def library() -> dict:
-    return load_library()
 
 
 @pytest.fixture(scope="module")
@@ -128,7 +123,7 @@ def test_subagents_belong_to_one_agent_not_a_shared_pool(cfg):
 
 # ── what its subagent can see ──────────────────────────────────────────────
 
-def test_a_subagents_skills_are_not_the_parents(one_page_corpus, cfg, library):
+def test_a_subagents_skills_are_not_the_parents(one_page_corpus, cfg):
     """Both mounts live in the same state, so scoping is real only if each side
     is pointed at its own namespace."""
     model = Capturing(script=[
@@ -139,7 +134,7 @@ def test_a_subagents_skills_are_not_the_parents(one_page_corpus, cfg, library):
     model.prompts = []
     agent = build(cfg, one_page_corpus, model=model)
     run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}),
-        files=skill_files(cfg, "comparer", library))
+        files=skill_files(cfg, "comparer"))
 
     parent, sub = model.prompts[0], model.prompts[1]
     assert "/skills/comparer/handoff-notes/SKILL.md" in parent

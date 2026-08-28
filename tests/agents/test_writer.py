@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from doc_comparer import Corpus, Renderer, load_config, build_agent, load_library, run, skill_files
+from doc_comparer import Corpus, Renderer, build_agent, load_config, run, skill_files
 
 from tests.helpers import Capturing, blank_corpus
 
@@ -21,11 +21,6 @@ from tests.helpers import Capturing, blank_corpus
 @pytest.fixture(scope="module")
 def cfg() -> dict:
     return load_config()
-
-
-@pytest.fixture(scope="module")
-def library() -> dict:
-    return load_library()
 
 
 @pytest.fixture(scope="module")
@@ -44,14 +39,14 @@ def test_writer_keeps_source_access(cfg):
     assert "search_documents" in cfg["agents"]["writer"]["system_prompt"]
 
 
-def test_granted_skills_reach_the_system_prompt(corpus, cfg, library):
+def test_granted_skills_reach_the_system_prompt(corpus, cfg):
     """The whole point. A skill in the library and named in the YAML is worth
     nothing unless its description lands in the prompt with a path to read."""
     model = Capturing(script=[AIMessage(content="done")])
     model.prompts = []
     agent = build(cfg, corpus, model=model)
     run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}),
-        files=skill_files(cfg, "writer", library))
+        files=skill_files(cfg, "writer"))
 
     prompt = model.prompts[0]
     assert "## Skills System" in prompt
@@ -60,7 +55,7 @@ def test_granted_skills_reach_the_system_prompt(corpus, cfg, library):
         assert f"/skills/writer/{name}/SKILL.md" in prompt
 
 
-def test_an_agent_without_skills_gets_no_skills_section(corpus, cfg, library):
+def test_an_agent_without_skills_gets_no_skills_section(corpus, cfg):
     """`skills=None` rather than an empty source list — an empty one still
     prints a Skills System block telling the model to go create some."""
     bare = {**cfg, "agents": {**cfg["agents"],
