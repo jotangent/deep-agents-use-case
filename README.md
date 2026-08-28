@@ -4,18 +4,33 @@ A small deep agent that reads a folder of related PDFs — policy frameworks,
 standards, guidance, papers — and writes a comparison report: where they agree,
 where they genuinely diverge, and what none of them address.
 
+**It is also a pattern, not a product.** Six of the nine modules contain no
+domain word at all — no corpus, no PDF, no document, no page. You copy those six
+into a new project and write your own resource class, your own `flow.py` and
+your own `agents/` tree. See [Use this for your own domain](#use-this-for-your-own-domain).
+
 **An agent is a directory.** Everything the `comparer` is — its prompts, its
 reads/writes globs, its skills, its tools, its subagent — lives in
 `src/doc_comparer/agents/comparer/`, and the `writer` has the identical file set
-beside it. The rest of the package is mechanism that names no agent. The one
-thing it does name is the graph itself: `graph.py` wires the stages by hand, so
-the shape of the run is readable in one place.
+beside it. The one module that names a stage is `flow.py`, which wires the graph
+by hand, so the shape of the run is readable in one place.
 
 ```
 config.yaml                model, docs, run, review, langsmith, question   TUNE FREELY
 app.py                     Streamlit front end — the only one              START HERE
 draw.py                    draw the flow from the config — .mmd, .png, .svg
 src/doc_comparer/
+  __init__.py              a docstring. Nothing is re-exported
+  ── the framework — copy these six, they name no domain ──────────────────
+  config.py                paths, config.yaml + every agent dir → one dict, tracing
+  model.py                 databricks | azure_openai → a chat model
+  skills.py                read a SKILL.md, mount it per owner into a scratchpad
+  agent.py                 the one create_deep_agent call
+  nodes.py                 FlowState, the reducers, the nodes, the gates, streaming
+  renderer.py              the live view of stages, plans, tools and delegations
+  ── the app — the worked example ─────────────────────────────────────────
+  corpus.py                PDFs as pages in memory. No langchain, no @tool
+  flow.py                  the corpus tools, the prompt header, the graph
   agents/<name>/           ONE DIRECTORY PER AGENT                        TUNE FREELY
     __init__.py            a docstring — the directory is a package, no code
     agent.yaml             reads/writes globs, skills, subagents, the task
@@ -23,15 +38,8 @@ src/doc_comparer/
     tools.py               make_tools(corpus) — private to this agent
     skills/                SKILL.md procedures only this agent uses
     subagents/<name>/      subagent.yaml, prompt.md, tools.py, skills/
-  config.py                paths, config.yaml + every agent dir → one dict, tracing
-  corpus.py                PDFs as pages in memory, plus the three doc tools
-  skills.py                read a SKILL.md, mount it per owner into a scratchpad
-  model.py                 databricks | azure_openai → a chat model
-  agent.py                 the AGENTS table and the one create_deep_agent call
-  graph.py                 FlowState, the reducers, the nodes, the gates, streaming
-  renderer.py              the live view of stages, plans, tools and delegations
-tests/                     74 tests, no model or workspace
-ARCHITECTURE.md            the modules, the seam, and the traps
+tests/                     93 tests, no model or workspace
+ARCHITECTURE.md            the split, the modules, the seam, and the traps
 ```
 
 ### Layout
@@ -42,12 +50,12 @@ Three layers, and the directories say which is which:
 |---|---|---|
 | Agent harness | `deepagents`, in the lockfile | The agent loop, the scratchpad, tool dispatch, subagent delegation, `SkillsMiddleware`. Not ours. |
 | One agent | `agents/<name>/` | Everything that agent is: prompts, globs, skills, tools, subagents. |
-| Everything else | the seven modules above | What assembles an agent, runs the stages in order, and shows you the run. Names no agent. |
+| Everything else | the nine modules above | Six that assemble an agent and run the stages, three that say what this particular app is. |
 
 ## The flow
 
 Deep agents run as nodes of a parent `StateGraph`, checkpointed in memory. The
-graph is written out in `build_flow()` in `graph.py`; each stage's behaviour
+graph is written out in `build_flow()` in `flow.py`; each stage's behaviour
 comes from its own directory under `agents/`:
 
 ```
@@ -226,7 +234,7 @@ loads — naming the path it looked in — not minutes into a paid run.
 
 ## Adding a stage
 
-Three steps, and no new agent-building code at any of them. First, a directory:
+Two steps, and no new agent-building code at either. First, a directory:
 
 ```
 src/doc_comparer/agents/reviewer/
@@ -244,36 +252,34 @@ src/doc_comparer/agents/reviewer/
 ```
 
 `tools.py` is a factory, not a `TOOLS` list, because a static list can never
-hold a tool that needs the corpus. Returning `[]` is not the same as passing
-`tools=[]`: a subagent that omits the key inherits its parent's tools, including
-the scratchpad it writes notes to, so an empty list stays out of the spec.
+hold a tool that closes over the corpus. Each agent wraps the `Corpus` methods
+itself, with its own docstrings and its own `_guard` — that duplication is
+deliberate, since the docstring is the instruction the model reads and tuning it
+per agent is the whole reason these are not shared. Returning `[]` is not the
+same as passing `tools=[]`: a subagent that omits the key inherits its parent's
+tools, including the scratchpad it writes notes to, so an empty list stays out
+of the spec.
 
-Second, one entry in `agent.py`'s table:
-
-```python
-AGENTS = {
-    ...,
-    "reviewer": {"tools": reviewer_tools.make_tools, "subagent_tools": {}},
-}
-```
-
-Third, wire it into the graph, in `doc_comparer/graph.py` — a node, an edge, and
-the name in `STAGES` so the breadcrumb, the banner and the diagram list it:
+Second, wire it into the graph, in `doc_comparer/flow.py` — its tools, a node,
+an edge, and the name in `STAGES` so the breadcrumb, the banner and the diagram
+list it:
 
 ```python
 STAGES = ["comparer", "writer", "reviewer"]
 
 # ...in build_flow():
+    tools["reviewer"] = reviewer_tools.make_tools(corpus)
+    subagent_tools["reviewer"] = {}
     g.add_node("reviewer", stage("reviewer"))
     g.add_edge("review_report", "reviewer")   # was: review_report -> END
     g.add_edge("reviewer", END)
 ```
 
-Nothing else changes: one `build_agent` assembles every agent from its
-directory, and `deep_node` is generic, so the new stage gets the same fresh
-conversation, reads/writes contract, skill mounting and checkpointing as the
-other two. There is a test that builds exactly this three-stage graph and runs
-it end to end — with a plain table entry and no new Python at all.
+There is no third step. No registry entry, no `AgentSpec`, no `build()` of its
+own: one `build_agent` assembles every agent from its directory, and `deep_node`
+is generic, so the new stage gets the same fresh conversation, reads/writes
+contract, skill mounting and checkpointing as the other two. There is a test
+that builds exactly this three-stage graph and runs it end to end.
 
 Giving it a review gate of its own is three more lines, and the same three every
 time — a node, an edge in, and the conditional edge out:
@@ -296,6 +302,31 @@ Writing the graph out by hand rather than looping over a config list is
 deliberate. A stage that has to fan out, loop, or branch on what the last one
 produced is an edge you add here, not a shape you have to invent config syntax
 for.
+
+## Use this for your own domain
+
+The point of the split. The six framework modules — `config.py`, `model.py`,
+`skills.py`, `agent.py`, `nodes.py`, `renderer.py` — contain no domain word at
+all, and `tests/test_boundary.py` fails if one creeps in. Copy them, plus
+`config.yaml`, `app.py` and `draw.py`, and write three things:
+
+1. **Your resource class**, in place of `corpus.py`. A plain reader with no
+   langchain import and no `@tool` — a database handle, a ticket API, a repo on
+   disk. Keep it pure so it stays testable with no model and no network, and
+   keep out of `FlowState` anything too big to sit in every checkpoint.
+
+2. **Your `flow.py`.** This is where your resource becomes tool lists and a
+   prompt header, and it is the last place that knows what it is. Declare
+   `STAGES` and `GATES`, then write the graph out by hand — a node and an edge
+   per stage. `deep_node` and `gate_node` do the rest.
+
+3. **Your `agents/<name>/` tree.** One directory per agent: `agent.yaml` for the
+   reads/writes contract, `prompt.md`, `tools.py` exporting `make_tools`,
+   `skills/`, and `subagents/` if it delegates.
+
+You touch none of the six. There is no registry to register with, no base class
+to subclass, and no `builder` hook — `build_agent` takes a role, the merged
+config, and a list of tools you built.
 
 ## Your three requirements
 
@@ -430,23 +461,23 @@ pytest -q
 ```
 
 ```
-tests/helpers.py      Scripted / Capturing / Binding models, corpora
-tests/test_config.py  the merged shape, validation, the Azure rules
-tests/test_corpus.py  extraction, page-accurate citations, truncation
-tests/test_skills.py  per-owner lookup, the mount, config-time validation
-tests/test_agents.py  what each agent is built with, its skills, its tools
-tests/test_graph.py   the stage contract, resuming, and the review gates
+tests/helpers.py       Scripted / Capturing / Binding models, corpora
+tests/test_config.py   the merged shape, validation, the Azure rules
+tests/test_corpus.py   extraction, page-accurate citations, truncation
+tests/test_skills.py   per-owner lookup, the mount, config-time validation
+tests/test_agents.py   what each agent is built with, its skills, its tools
+tests/test_flow.py     the stage contract, resuming, and the review gates
+tests/test_boundary.py the framework six carry no domain words
 ```
 
-The corpus tests read PDFs from a `docs/` folder at the repo root and skip if
-it's empty — drop a couple of PDFs there if you want them to run. Everything
-else needs no model, workspace or network.
+The corpus tests read the PDFs in `sample_docs/` and skip if it is empty.
+Everything else needs no model, workspace or network.
 
-**Verified** — 74 tests: config validation, both provider branches configured,
+**Verified** — 93 tests: config validation, both provider branches configured,
 PDF extraction with page-accurate citations, truncation messages, name
 resolution, tools returning errors as text rather than raising, the reads/writes
 stage contract, **resuming a failed write stage without re-running compare**,
-**a third stage added as a table entry, a node and an edge**, per-owner skill
+**a third stage added as a directory, a node and an edge**, per-owner skill
 scoping — including capturing the real system prompt to prove a subagent's
 skills are not the parent's — that each agent gets its own private tools and not
 the other's, that `doc-analyst` **inherits** `document_outline` and `write_file`
@@ -455,7 +486,7 @@ and **end-to-end runs of the real graph** with a scripted model: real deepagents
 middleware, real LangGraph, real tools, including a bad document name surfacing
 as an error line instead of killing the run.
 
-The review gates are the second half of `test_graph.py`: that the flow actually
+The review gates are the second half of `test_flow.py`: that the flow actually
 pauses, that the payload offers exactly the files the next stage reads, and that
 each of the three answers lands where it says it does — approve runs the writer,
 an edit reaches the writer's scratchpad, revise re-runs the comparer with the
@@ -480,8 +511,8 @@ Pinned against deepagents 0.7.8 / langchain 1.3.17 / langgraph 1.2.11.
 - **Subagents need `system_prompt`**, not `prompt`, in 0.7.x.
 - **Subagents get no `tools` key on purpose** — omitting it makes them inherit
   the parent's tools, including the scratchpad they need to write notes to. So
-  `build_agent` calls the subagent's `make_tools` and checks the result for
-  emptiness before setting the key, rather than passing `tools=[]` through.
+  `build_agent` checks the subagent's tool list for emptiness before setting the
+  key, rather than passing `tools=[]` through.
 - **`recursion_limit` defaults to 25**, far too low here. Set to 200 in
   `config.yaml`.
 - **Skills are read back out of the backend.** `create_deep_agent(skills=[...])`
