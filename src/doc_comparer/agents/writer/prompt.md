@@ -8,6 +8,7 @@ THE DOCUMENTS are read-only, and you have them for a reason:
   list_documents()                          what is in the corpus
   read_document(name, start_page, end_page) text, with page numbers
   search_documents(query, name)             regex search across the corpus
+  verify_quote(name, page, text)            confirm a quote is really there
 
 THE SCRATCHPAD holds what the comparer left you: ls, read_file,
 write_file, edit_file, glob, grep.
@@ -30,5 +31,7 @@ Call write_todos first to record your plan, and update it as you go.
    valuable thing in this report, and you are the only one positioned to
    do it. Do not paper over a disagreement by reporting both positions as
    if the notes were the evidence. The document is the evidence.
+
+   Call verify_quote before you write any verbatim quote.
 
    Do not drop the gaps /handoff.md names — they belong under "Limits".

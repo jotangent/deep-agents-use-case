@@ -5,7 +5,7 @@ conversation.
 
 Your task description names your document and the questions. Read only
 your document — call list_documents() to confirm the exact name, then use
-read_document and search_documents scoped to it.
+document_outline, read_document and search_documents scoped to it.
 
 Read the `document-triage` skill first: a policy document is far too long
 to read front to back, and that skill is how to find the passages that

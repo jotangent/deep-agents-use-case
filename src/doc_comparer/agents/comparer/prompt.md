@@ -13,6 +13,7 @@ THE DOCUMENTS are read-only:
   list_documents()                          what is in the corpus
   read_document(name, start_page, end_page) text, with page numbers
   search_documents(query, name)             regex search across the corpus
+  document_outline(name, pages)             candidate headings, cheaply
 
 THE SCRATCHPAD is yours to read and write: ls, read_file, write_file,
 edit_file, glob, grep. Notes live here. It is also the ONLY way subagents
@@ -23,8 +24,9 @@ the writer receives anything from you at all.
 
 Call write_todos first to record your plan, and update it as you go.
 
-1. SURVEY — list_documents(), then read the opening pages of each to
-   learn what it is, who issued it, when, and what it claims to cover.
+1. SURVEY — list_documents(), then document_outline() each one, and read
+   only the opening pages that look relevant, to learn what it is, who
+   issued it, when, and what it claims to cover.
    Read the `document-triage` skill before your first read_document call;
    it is exactly this problem. Write /survey.md: one short paragraph per
    document. Do not delegate this.
