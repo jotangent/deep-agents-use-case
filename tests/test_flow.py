@@ -25,9 +25,9 @@ from langgraph.types import Command
 
 from doc_comparer.config import load_config
 from doc_comparer.corpus import Corpus
-from doc_comparer.flow import build_flow, ingest_node, run_flow, stage_names
-from doc_comparer.nodes import (
-    FlowState, deep_node, file_merge, pending_review, select, stream,
+from doc_comparer.graph import (
+    FlowState, build_flow, deep_node, file_merge, ingest_node,
+    pending_review, run_flow, select, stage_names, stream,
 )
 from doc_comparer.renderer import Renderer
 from doc_comparer.skills import is_mounted
@@ -102,7 +102,7 @@ def test_select_matches_globs():
 
 # ── the stages the graph wires ─────────────────────────────────────────────
 
-# ── the graph is what flow.py wires, not what the config says ──────────────
+# ── the graph is what graph.py wires, not what the config says ─────────────
 
 def test_stage_names_are_the_graphs_nodes_and_gates_only_when_they_pause(corpus, cfg):
     assert stage_names() == ["ingest", "comparer", "writer"]
@@ -116,7 +116,7 @@ def test_stage_names_are_the_graphs_nodes_and_gates_only_when_they_pause(corpus,
 
 def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg):
     """A third stage is a directory under agents/ plus a node and an edge in
-    flow.py — no registry entry and no new Python. The config below stands in
+    graph.py — no registry entry and no new Python. The config below stands in
     for the directory; `deep_node` does the rest."""
     extended = {**cfg, "agents": {**cfg["agents"], "reviewer": {
         "system_prompt": "You check the report against the notes.",
@@ -205,8 +205,8 @@ def test_writer_receives_exactly_its_reads_and_nothing_more(corpus, cfg):
                                            "writer": recorder})
 
     # Capture what the write node was handed by wrapping select at the seam.
-    import doc_comparer.nodes as flowmod
-    real_select = flowmod.select
+    import doc_comparer.graph as graphmod
+    real_select = graphmod.select
     handed = []
 
     def spy(files, globs):
@@ -214,12 +214,12 @@ def test_writer_receives_exactly_its_reads_and_nothing_more(corpus, cfg):
         handed.append((tuple(sorted(files)), tuple(sorted(globs)), tuple(sorted(out))))
         return out
 
-    flowmod.select = spy
+    graphmod.select = spy
     try:
         run_flow(flow, "go", {"recursion_limit": 60, "thread_id": "t-reads"},
                  Renderer({"show_thinking": False}))
     finally:
-        flowmod.select = real_select
+        graphmod.select = real_select
 
     writer_reads = cfg["agents"]["writer"]["reads"]
     given = next(out for _, globs, out in handed if tuple(sorted(writer_reads)) == globs)
@@ -282,7 +282,7 @@ def test_renderer_banners_each_stage_and_keeps_todays_indent(corpus, cfg, capsys
     run_flow(flow, "go", {"recursion_limit": 60, "thread_id": "t-render"}, renderer)
     out = capsys.readouterr().out
 
-    # the banner is the node name, which is the role name flow.py wired
+    # the banner is the node name, which is the role name graph.py wired
     assert "━━ COMPARER" in out and "━━ WRITER" in out
     # a stage agent renders flush left, where the single root agent used to
     assert "\n  ◆ list_documents()" in out
@@ -403,20 +403,20 @@ def test_an_edit_reaches_the_writer(corpus, gated_cfg):
     flow = build_flow(gated_cfg, corpus, models=scripted())
     start(flow, "r-edit")
 
-    import doc_comparer.nodes as flowmod
-    real_select, handed = flowmod.select, []
+    import doc_comparer.graph as graphmod
+    real_select, handed = graphmod.select, []
 
     def spy(files, globs):
         out = real_select(files, globs)
         handed.append((tuple(sorted(globs)), out))
         return out
 
-    flowmod.select = spy
+    graphmod.select = spy
     try:
         resume(flow, "r-edit", {"action": "approve",
                                 "files": {"/questions.md": "Q1? Rewritten by a human."}})
     finally:
-        flowmod.select = real_select
+        graphmod.select = real_select
 
     # The LAST matching call, not the first: the gate re-executes from the top
     # on resume and re-selects the pre-edit files before the writer ever runs —
@@ -470,8 +470,8 @@ def test_a_revising_stage_can_see_its_own_previous_output(corpus, gated_cfg):
     comparer.turns = []
     flow = build_flow(gated_cfg, corpus, models=scripted(comparer=comparer))
 
-    import doc_comparer.nodes as flowmod
-    real_select, handed = flowmod.select, []
+    import doc_comparer.graph as graphmod
+    real_select, handed = graphmod.select, []
 
     def spy(files, globs):
         out = real_select(files, globs)
@@ -479,11 +479,11 @@ def test_a_revising_stage_can_see_its_own_previous_output(corpus, gated_cfg):
         return out
 
     start(flow, "r-sees")
-    flowmod.select = spy
+    graphmod.select = spy
     try:
         resume(flow, "r-sees", {"action": "revise", "comments": "sharpen Q1"})
     finally:
-        flowmod.select = real_select
+        graphmod.select = real_select
 
     seeded = next(h for h in handed if "/questions.md" in h)
     assert set(seeded) == {"/survey.md", "/questions.md", "/notes/alpha.md", "/handoff.md"}

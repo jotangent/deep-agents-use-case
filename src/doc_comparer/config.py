@@ -84,7 +84,7 @@ def _normalize(cfg: dict, agents_dir: str | Path = AGENTS_DIR) -> dict:
 
     Checked here rather than at run time, because a typo would otherwise surface
     minutes into a paid run. The stages themselves are NOT declared here —
-    flow.py wires them by hand; this map only says what each stage is.
+    graph.py wires them by hand; this map only says what each stage is.
     """
     from .skills import read_skills, skills_dir
 

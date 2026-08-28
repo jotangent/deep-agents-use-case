@@ -11,21 +11,28 @@ rewrite to point this at a different domain?*
 | Framework — copy this into a new project | App — the worked example |
 |---|---|
 | `config.py` config.yaml + agent dirs → one merged dict | `corpus.py` a folder of PDFs, read-only |
-| `model.py` provider → chat model | `flow.py` the corpus tools, the header, the graph |
-| `skills.py` read a `SKILL.md`, mount it per owner | `agents/**` prompts, skills, tools, subagents |
-| `agent.py` the one `create_deep_agent` call | `config.yaml`, `app.py`, `draw.py` |
-| `nodes.py` `FlowState`, reducers, deep/gate nodes, streaming | |
+| `model.py` provider → chat model | `agents/**` prompts, skills, tools, subagents |
+| `skills.py` read a `SKILL.md`, mount it per owner | `config.yaml`, `app.py`, `draw.py` |
+| `agent.py` the one `create_deep_agent` call | |
 | `renderer.py` the live view | |
-| **684 lines, and not one domain word** | **419 lines** |
+| `graph.py` **above the app banner** — `FlowState`, reducers, deep/gate nodes, streaming | `graph.py` **below it** — the corpus tools, the header, the wiring |
+| **705 lines, and not one domain word** | **412 lines** |
+
+`graph.py` is the one file the split runs *through* rather than around. Its top
+half is mechanism — how a deep agent becomes a node, how the scratchpad hands
+off — and its bottom half is this application: which nodes, in what order. A
+banner comment marks the line, and the app's imports sit below it with the rest
+of the app, so nothing above the line can reach the corpus even by accident.
 
 `tests/test_boundary.py` enforces the left column: no `corpus`, `document`,
-`pdf`, `page`, `comparer`, `writer` or `analyst` appears in those six files,
-comments and docstrings included. To point this at a new domain you write a
-resource class, a `flow.py` and an `agents/` tree, and touch none of the six.
+`pdf`, `page`, `comparer`, `writer` or `analyst` appears in those five files or
+in `graph.py` above the banner, comments and docstrings included. To point this
+at a new domain you write a resource class, the bottom half of a `graph.py` and
+an `agents/` tree, and touch none of the five.
 
 The second organising rule: **an agent is a directory.** Everything the
 `comparer` is — prompts, globs, skills, tools, its subagent — lives in
-`agents/comparer/`. Nothing outside `agents/` names a stage except `flow.py`.
+`agents/comparer/`. Nothing outside `agents/` names a stage except `graph.py`.
 
 ---
 
@@ -43,7 +50,7 @@ records the folder and the page counts, and nothing else.
 
 ---
 
-## 2. The nine modules
+## 2. The eight modules
 
 ```
 src/doc_comparer/
@@ -53,11 +60,13 @@ src/doc_comparer/
   model.py     databricks | azure_openai -> a chat model
   skills.py    read a SKILL.md, mount it per owner into a scratchpad
   agent.py     the one create_deep_agent call
-  nodes.py     FlowState, the reducers, the nodes, the gates, streaming
   renderer.py  the live view: plans, tool calls, delegations, files
+  ── both ──────────────────────────────────────────────────────
+  graph.py     framework above the app banner: FlowState, the reducers,
+               the nodes, the gates, streaming
+               app below it: the corpus tools, the prompt header, the wiring
   ── app ───────────────────────────────────────────────────────
   corpus.py    PDFs as pages in memory. No langchain, no @tool
-  flow.py      the corpus tools, the prompt header, the graph
   agents/      one directory per agent
 ```
 
@@ -68,7 +77,7 @@ line.
 ### `config.py`
 
 `config.yaml` plus one directory per agent go in; one merged dict comes out.
-Keeping that shape fixed is what lets `flow.py`, `draw.py` and `app.py` stay
+Keeping that shape fixed is what lets `graph.py`, `draw.py` and `app.py` stay
 indifferent to how many files it took to build:
 
 ```
@@ -139,27 +148,36 @@ anything: this function receives a list of tools and does not look inside it.
 and this function only concatenates. There is no registry, no `AgentSpec`, no
 per-agent `build()` and no `middleware` key.
 
-### `nodes.py`
+### `graph.py`
 
-`FlowState`, the reducers, `deep_node`, the gates, and streaming. `FlowState` is
-what crosses a stage boundary and nothing more — the resource a run reads is
-deliberately absent, being megabytes that would land in every checkpoint.
-`folder` is enough for the app to rebuild it, with no model and no network.
+Both halves of the run, in one file with a banner between them. Read it top to
+bottom and you get the mechanism first, then the shape it is used to build.
 
-`file_merge` matches deepagents' delta semantics, including a `None` value
-deleting the key — a plain dict channel would let each stage clobber the last.
+**Above the banner — framework.** `FlowState`, the reducers, `deep_node`, the
+gates, and streaming. `FlowState` is what crosses a stage boundary and nothing
+more — the resource a run reads is deliberately absent, being megabytes that
+would land in every checkpoint. `folder` is enough for the app to rebuild it,
+with no model and no network. `file_merge` matches deepagents' delta semantics,
+including a `None` value deleting the key — a plain dict channel would let each
+stage clobber the last. Nothing up here knows which nodes exist.
 
-### `flow.py`
-
-The app half: `ingest`, `STAGES`, `GATES`, `build_flow`, `run_flow`. **The
-corpus stops here.** This module is where it becomes two tool lists and a prompt
-header, and nothing downstream of that line knows what it was.
+**Below the banner — app.** `STAGES`, `GATES`, `ingest`, `build_flow`,
+`run_flow`, and the app's imports, which live down here for the same reason
+everything else does. **The corpus stops at this line.** Below it, the corpus
+becomes two tool lists and a prompt header; above it, nothing knows what it was.
 
 `build_flow` is app code because the framework's job is saying *how* a deep
 agent becomes a node and how the scratchpad hands off; *which* nodes, in what
 order, is the application. The shape is spelled out by hand rather than read off
 the config, so a branch or a fan-out is an edge you add rather than config
 syntax you have to invent.
+
+The two halves were separate modules (`nodes.py` and `flow.py`) and are now one
+file, because the pair was almost always read and edited together: adding a
+stage touches the bottom, and understanding what a stage *is* means reading the
+top. The banner and `test_boundary.py` keep the boundary as real as a file
+break did — the test checks the top half for domain words exactly as it checks
+the other five modules, and fails if the banner is ever removed.
 
 ### `renderer.py`
 
@@ -283,7 +301,8 @@ tests/test_corpus.py   extraction, page-accurate citations, truncation
 tests/test_skills.py   per-owner lookup, the mount, config-time validation
 tests/test_agents.py   what each agent is built with, its skills, its tools
 tests/test_flow.py     the stage contract, resuming, and the review gates
-tests/test_boundary.py the framework six carry no domain words
+tests/test_boundary.py the framework five, and graph.py's top half, carry
+                       no domain words
 ```
 
 The corpus tests read the PDFs in `sample_docs/` and skip if it is empty.

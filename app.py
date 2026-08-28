@@ -41,8 +41,9 @@ from langgraph.types import Command
 
 from doc_comparer.config import REPO_ROOT, load_config, setup_langsmith
 from doc_comparer.corpus import Corpus
-from doc_comparer.flow import STAGES, build_flow, run_flow, stage_names
-from doc_comparer.nodes import pending_review, stream
+from doc_comparer.graph import (
+    STAGES, build_flow, pending_review, run_flow, stage_names, stream,
+)
 from doc_comparer.renderer import MARKS, Renderer
 
 REPORT_NAME = "/COMPARISON.md"
@@ -366,7 +367,7 @@ with st.sidebar:
     st.subheader("Tracing")
     st.write(setup_langsmith(cfg["langsmith"]))
 
-    # The stage list comes from flow.py, the rest from the config, so a skill
+    # The stage list comes from graph.py, the rest from the config, so a skill
     # or a subagent added under agents/ appears here unchanged.
     st.subheader("Flow")
     st.write(" → ".join(stage_names(cfg)))

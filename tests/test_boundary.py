@@ -2,10 +2,13 @@
 
     pytest -q tests/test_boundary.py
 
-This repo is a pattern, not a product. The claim it makes is that six modules
+This repo is a pattern, not a product. The claim it makes is that five modules
 survive a change of domain untouched — you copy them into a new project and
-write your own resource class, your own flow and your own agents. A domain word
-anywhere in those six is that claim quietly breaking.
+write your own resource class, your own graph and your own agents. A domain word
+anywhere in those five is that claim quietly breaking.
+
+`graph.py` is deliberately not one of them: its lower half is the application,
+and the framework half above the banner is guarded by its own test below.
 """
 
 from __future__ import annotations
@@ -16,15 +19,18 @@ import pytest
 
 from doc_comparer.config import PACKAGE_DIR
 
-FRAMEWORK = ["config.py", "model.py", "skills.py", "agent.py", "nodes.py",
-             "renderer.py"]
+FRAMEWORK = ["config.py", "model.py", "skills.py", "agent.py", "renderer.py"]
+
+# graph.py is two halves with a banner between them. Everything above the app
+# banner is framework and must stay domain-free; below it is this application.
+APP_BANNER = "# ═══ app ═"
 
 DOMAIN = ["corpus", "document", "pdf", "page", "comparer", "writer", "analyst"]
 
 
 @pytest.mark.parametrize("module", FRAMEWORK)
 def test_framework_names_no_domain(module):
-    """This repo is a pattern. The six framework modules must survive a change
+    """This repo is a pattern. The five framework modules must survive a change
     of domain — if this fails, something app-specific leaked into the reusable
     half."""
     text = (PACKAGE_DIR / module).read_text(encoding="utf-8")
@@ -35,11 +41,24 @@ def test_framework_names_no_domain(module):
     assert not found, f"{module} names the domain: {', '.join(found)}"
 
 
-def test_the_framework_is_exactly_six_modules():
-    """Nine .py files in the package: the six above, plus corpus.py and flow.py
-    on the app side, plus __init__.py."""
+def test_the_framework_is_exactly_five_modules():
+    """Eight .py files in the package: the five above, plus corpus.py and
+    graph.py on the app side, plus __init__.py."""
     assert sorted(p.name for p in PACKAGE_DIR.glob("*.py")) == \
-        sorted([*FRAMEWORK, "corpus.py", "flow.py", "__init__.py"])
+        sorted([*FRAMEWORK, "corpus.py", "graph.py", "__init__.py"])
+
+
+def test_the_framework_half_of_graph_names_no_domain():
+    """graph.py holds both halves, so the boundary runs through the file rather
+    than around it. Everything above the app banner — FlowState, the reducers,
+    deep_node, the gates, streaming — is what you copy with the other five, and
+    a domain word up there is the same leak as one in agent.py."""
+    text = (PACKAGE_DIR / "graph.py").read_text(encoding="utf-8")
+    head, banner, _ = text.partition(APP_BANNER)
+    assert banner, "graph.py has lost its app banner — the halves are unmarked"
+    found = sorted({m.group(0).lower() for m in
+                    re.finditer(rf"\b({'|'.join(DOMAIN)})s?\b", head, re.I)})
+    assert not found, f"the framework half of graph.py names the domain: {found}"
 
 
 def test_the_package_re_exports_nothing():

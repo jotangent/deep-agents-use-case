@@ -23,13 +23,13 @@ from doc_comparer.agents.comparer.subagents.doc_analyst import tools as analyst_
 from doc_comparer.agents.writer import tools as writer_tools
 from doc_comparer.config import REPO_ROOT, load_config
 from doc_comparer.corpus import Corpus
-from doc_comparer.nodes import run
+from doc_comparer.graph import run
 from doc_comparer.renderer import Renderer
 from doc_comparer.skills import skill_files
 
 from tests.helpers import Binding, Capturing, Scripted, blank_corpus, call, text_corpus
 
-# What flow.py does at the seam, done once here: the app owns the tools, and
+# What graph.py does at the seam, done once here: the app owns the tools, and
 # build_agent is handed a list it does not look inside.
 TOOLS = {"comparer": comparer_tools, "writer": writer_tools}
 SUBAGENTS = {"comparer": {"doc-analyst": analyst_tools}, "writer": {}}
