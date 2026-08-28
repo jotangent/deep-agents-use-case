@@ -12,3 +12,9 @@ skills: [comparison-report, evidence-citations]
 
 # One directory name per subagent, under subagents/. This agent spawns none.
 subagents: []
+
+# The task prompt this stage is invoked with, under "## This run".
+task: |
+  Read the scratchpad the comparer left you, settle the disputes named in
+  /handoff.md against the source documents, and write /COMPARISON.md.
+  When finished, reply with a short summary and confirm the path.

@@ -24,6 +24,7 @@ no-op, which is what the terminal script uses.
 from __future__ import annotations
 
 import operator
+import os
 from fnmatch import fnmatch
 from typing import Annotated, TypedDict
 
@@ -33,6 +34,7 @@ from langgraph.types import interrupt
 
 from .agents import skill_files
 from .agents.registry import AGENTS
+from .config import load_config
 from .corpus import Corpus
 from .renderer import Renderer
 from .skills import Skill, is_mounted
@@ -279,14 +281,12 @@ def run_flow(flow, question: str, cfg: dict, renderer: Renderer) -> dict:
 def studio_flow():
     """Zero-argument factory for LangGraph Studio, named in langgraph.json.
 
-    `build_flow` needs a loaded config and a built Corpus, and Studio loads a
-    graph by calling a factory with no arguments — so it cannot be pointed at
-    `build_flow` itself. This is a wrapper around it, not a change to it: the
-    folder comes from DOC_FOLDER because Studio has nobody to ask.
+    Studio calls a factory with no arguments, so it cannot be pointed at
+    `build_flow`, which needs a config and a Corpus. The folder comes from
+    DOC_FOLDER because Studio has nobody to ask.
     """
-    from .agents import studio_inputs
-
-    return build_flow(*studio_inputs())
+    cfg = load_config()
+    return build_flow(cfg, Corpus(os.environ["DOC_FOLDER"], cfg.get("docs") or {}))
 
 
 # ── streaming a run ────────────────────────────────────────────────────────

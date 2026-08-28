@@ -244,7 +244,7 @@ def test_revise_then_approve_reaches_the_end(corpus, cfg):
 # ── disabled ───────────────────────────────────────────────────────────────
 
 def test_disabled_review_is_the_old_linear_path(corpus, cfg):
-    """What apps/cli.py runs. The gate nodes are still wired; they do nothing."""
+    """`review.enabled: false`. The gate nodes are still wired; they do nothing."""
     cfg["review"] = {**cfg["review"], "enabled": False}
     flow = build_flow(cfg, corpus, models=scripted())
     final = run_flow(flow, "go", {"recursion_limit": 80, "thread_id": "r-off"},

@@ -87,7 +87,7 @@ def test_name_resolution_is_forgiving(corpus):
 
 
 def test_empty_folder_is_reported_not_crashed(tmp_path):
-    """apps/cli.py catches this and asks for another folder."""
+    """The app catches this and asks for another folder."""
     with pytest.raises(ValueError, match="No PDFs in"):
         Corpus(tmp_path, {})
 

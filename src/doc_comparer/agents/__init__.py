@@ -41,24 +41,4 @@ def skill_files(cfg: dict, role: str | None = None,
     return mount({o: s for o, s in owned.items() if s})
 
 
-def studio_inputs():
-    """(cfg, corpus) for the zero-argument LangGraph Studio factories.
-
-    Studio loads a graph by calling a factory with no arguments, so `build()`
-    and `build_flow()` — which both need a loaded config and a built Corpus —
-    cannot be pointed at directly. The folder comes from DOC_FOLDER because
-    Studio has nobody to ask. Nothing in a real run goes through here.
-    """
-    import os
-
-    from ..config import load_config
-    from ..corpus import Corpus
-
-    cfg = load_config()
-    folder = os.environ.get("DOC_FOLDER")
-    if not folder:
-        raise ValueError("set DOC_FOLDER to the folder of PDFs to open in Studio")
-    return cfg, Corpus(folder, cfg.get("docs") or {})
-
-
-__all__ = ["skill_files", "studio_inputs"]
+__all__ = ["skill_files"]

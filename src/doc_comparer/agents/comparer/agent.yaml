@@ -20,3 +20,10 @@ skills: [document-triage, handoff-notes]
 # not its conversation. `skills:` works the same as it does for an agent, and is
 # scoped the same way: a subagent sees only the skills its subagent.yaml names.
 subagents: [doc_analyst]
+
+# The task prompt this stage is invoked with, under "## This run".
+task: |
+  Survey the corpus, frame the comparison questions, and delegate one
+  analyst per document. Write /survey.md, /questions.md, the files under
+  /notes/, and /handoff.md. Do NOT write the report — the writer does
+  that. When finished, reply with a short summary of what you wrote.

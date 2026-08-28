@@ -4,9 +4,9 @@
 
 The config arrives in pieces — config.yaml plus one directory per agent — and
 has to leave as one merged dict of a fixed shape, because graph.py, the diagram
-and both front ends all read that shape and nothing else. These cover the
-assembly, the ${VAR} substitution, the validation that catches a typo before a
-provider is contacted, and the Azure rules the `model:` block feeds.
+and the app all read that shape and nothing else. These cover the assembly, the
+validation that catches a typo before a provider is contacted, and the Azure
+rules the `model:` block feeds.
 """
 
 from __future__ import annotations
@@ -64,27 +64,20 @@ def test_bad_provider_is_rejected(tmp_path):
         load_config(p)
 
 
-def test_env_substitution(monkeypatch, tmp_path):
+def test_values_are_literal_not_substituted(tmp_path):
+    """There is no ${VAR} expansion any more: a value is whatever the YAML says.
+    Credentials were never in the YAML — the SDKs read them from os.environ."""
     raw = yaml.safe_load(CONFIG_PATH.read_text())
     raw["model"]["databricks"]["endpoint"] = "${TEST_EP:-fallback-ep}"
     p = tmp_path / "c.yaml"
     p.write_text(yaml.safe_dump(raw))
-    assert load_config(p)["model"]["databricks"]["endpoint"] == "fallback-ep"
-    monkeypatch.setenv("TEST_EP", "from-env")
-    assert load_config(p)["model"]["databricks"]["endpoint"] == "from-env"
+    assert load_config(p)["model"]["databricks"]["endpoint"] == "${TEST_EP:-fallback-ep}"
 
 
-def test_env_substitution_reaches_an_agent_yaml(tmp_path, monkeypatch):
-    """Substitution applies to every YAML file, not just the global one — an
-    agent's model override is exactly where an endpoint name belongs."""
-    agents = tmp_path / "agents"
-    shutil.copytree(AGENTS_DIR, agents)
-    spec = yaml.safe_load((agents / "writer" / "agent.yaml").read_text())
-    spec["model"] = {"databricks": {"endpoint": "${TEST_WRITER_EP:-writer-ep}"}}
-    (agents / "writer" / "agent.yaml").write_text(yaml.safe_dump(spec))
-
-    cfg = load_config(agents_dir=agents)
-    assert cfg["agents"]["writer"]["model"]["databricks"]["endpoint"] == "writer-ep"
+def test_the_task_prompt_comes_from_the_agent_yaml(cfg):
+    """One file per agent fewer: `task:` is a block scalar in agent.yaml."""
+    assert "delegate one" in cfg["agents"]["comparer"]["task_prompt"]
+    assert "/COMPARISON.md" in cfg["agents"]["writer"]["task_prompt"]
 
 
 # ── normalize ──────────────────────────────────────────────────────────────
@@ -117,7 +110,10 @@ def test_an_agent_missing_its_prompt_is_rejected(tmp_path):
     somewhere inside deepagents with the role long out of scope."""
     agents = tmp_path / "agents"
     shutil.copytree(AGENTS_DIR, agents)
-    (agents / "writer" / "task.md").unlink()
+    path = agents / "writer" / "agent.yaml"
+    spec = yaml.safe_load(path.read_text())
+    del spec["task"]
+    path.write_text(yaml.safe_dump(spec))
     with pytest.raises(ValueError, match=r"agents\.writer missing: task_prompt"):
         load_config(agents_dir=agents)
 

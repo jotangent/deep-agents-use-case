@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 
 def make_model(cfg: dict):
     """Build a chat model for the configured provider.
@@ -40,8 +42,12 @@ def _azure_model_name(az: dict) -> dict:
     the model from it. An explicit AZURE_OPENAI_MODEL wins; otherwise fall back
     to the deployment name, but only when it names a family we have a rule for —
     `model` is sent in the request body, so `prod-v2` must not leak into it.
+
+    The env var is read here rather than substituted into config.yaml: this is
+    the only place it is used, and it is the only config value that has to come
+    from the environment.
     """
-    explicit = az.get("model") or ""
+    explicit = az.get("model") or os.environ.get("AZURE_OPENAI_MODEL") or ""
     deployment = az.get("deployment") or ""
     name = explicit or (deployment if deployment.lower().startswith(_REASONING) else "")
     return {"model": name} if name else {}

@@ -1,12 +1,12 @@
 """Loading and validating the configuration.
 
 It arrives in pieces — config.yaml for everything that is not an agent, and one
-directory per agent holding its own agent.yaml, prompt.md and task.md — and
+directory per agent holding its own agent.yaml and prompt.md — and
 leaves as one merged dict. Callers see the merged shape and nothing else:
 
     cfg["model"] / ["docs"] / ["run"] / ["review"] / ["langsmith"] / ["question"]
     cfg["agents"][role]["system_prompt"]   <- that agent's prompt.md
-    cfg["agents"][role]["task_prompt"]     <- its task.md
+    cfg["agents"][role]["task_prompt"]     <- its agent.yaml `task:`
     cfg["agents"][role]["reads"] / ["writes"] / ["skills"] / ["model"]
     cfg["agents"][role]["subagents"]       <- one dict per subagents/<dir>/
 
@@ -17,9 +17,8 @@ indifferent to how many files it took to build.
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import yaml
 from dotenv import load_dotenv
@@ -39,8 +38,6 @@ CONFIG_PATH = REPO_ROOT / "config.yaml"
 ENV_PATH = REPO_ROOT / ".env"
 AGENTS_DIR = PACKAGE_DIR / "agents"
 SHARED_SKILLS_DIR = PACKAGE_DIR / "shared" / "skills"
-
-_ENV = re.compile(r"\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}")
 
 # Used only when `review:` names no revision_prompt of its own. The shipped
 # config.yaml has a fuller one; this is the floor, so a stage asked to revise is
@@ -64,31 +61,31 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def _load_agent(folder: Path, sub) -> dict:
+def _load_agent(folder: Path) -> dict:
     """One agent directory as the dict the merged config carries for it.
 
-    The YAML holds the contract — globs, skills, subagent directories, an
-    optional model override. The prompts are files beside it, because a prompt
-    is prose and a block scalar is a bad place to edit prose.
+    The YAML holds the contract — globs, skills, subagent directories, the task
+    prompt, an optional model override. The system prompt is a file beside it,
+    because it is long prose and a block scalar is a bad place to edit prose.
     """
-    a = sub(yaml.safe_load(_read(folder / "agent.yaml")) or {})
+    a = yaml.safe_load(_read(folder / "agent.yaml")) or {}
     a["system_prompt"] = _read(folder / "prompt.md")
-    a["task_prompt"] = _read(folder / "task.md")
+    a["task_prompt"] = a.pop("task", "")
     # `subagents:` names directories; the specs themselves are read from them,
     # so a subagent cannot be declared in one place and defined in another.
-    a["subagents"] = [_load_subagent(folder / "subagents" / name, sub)
+    a["subagents"] = [_load_subagent(folder / "subagents" / name)
                       for name in (a.get("subagents") or [])]
     return a
 
 
-def _load_subagent(folder: Path, sub) -> dict:
+def _load_subagent(folder: Path) -> dict:
     """One subagents/<dir>/ as a deepagents SubAgent spec.
 
     `name` comes from subagent.yaml, not from the directory: the directory has
     to be importable (`doc_analyst`) and the name is what the model calls
     (`doc-analyst`).
     """
-    spec = sub(yaml.safe_load(_read(folder / "subagent.yaml")) or {})
+    spec = yaml.safe_load(_read(folder / "subagent.yaml")) or {}
     spec["system_prompt"] = _read(folder / "prompt.md")
     return spec
 
@@ -140,14 +137,13 @@ def _normalize(cfg: dict, library: dict[str, Skill] | None = None) -> dict:
 
 def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
                 agents_dir: str | Path = AGENTS_DIR) -> dict:
-    """Load config.yaml and every agent directory, substituting ${VAR}.
+    """Load config.yaml and every agent directory into one merged dict.
 
-    ${VAR} and ${VAR:-default} are substituted in every YAML file — the global
-    one and each agent's — but not in the prompts, which are prose and go in
-    verbatim.
-
-    Reads .env first so credentials land in os.environ before substitution.
-    override=False means anything already exported in the shell wins over .env.
+    Values are literal — there is no ${VAR} substitution. Credentials never
+    appear in the YAML anyway: model.py and the LangChain SDKs read
+    DATABRICKS_TOKEN, AZURE_OPENAI_API_KEY and LANGSMITH_API_KEY straight from
+    the environment. .env is loaded here so they are there when they do;
+    override=False means anything already exported in the shell wins.
 
     `agents_dir` is injectable for the same reason `skills_roots` is: a test can
     point the loader at a throwaway tree.
@@ -156,20 +152,11 @@ def load_config(path: str | Path = CONFIG_PATH, skills_roots=None, *,
 
     load_dotenv(ENV_PATH, override=False)
 
-    def sub(v: Any) -> Any:
-        if isinstance(v, str):
-            return _ENV.sub(lambda m: os.environ.get(m.group(1)) or m.group(2) or "", v)
-        if isinstance(v, dict):
-            return {k: sub(x) for k, x in v.items()}
-        if isinstance(v, list):
-            return [sub(x) for x in v]
-        return v
-
-    cfg: dict = sub(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    cfg: dict = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
     # Sorted so the map's order is the directory listing's, not the filesystem's.
     root = Path(agents_dir)
-    cfg["agents"] = {d.name: _load_agent(d, sub)
+    cfg["agents"] = {d.name: _load_agent(d)
                      for d in sorted(root.iterdir() if root.is_dir() else [])
                      if (d / "agent.yaml").is_file()}
 

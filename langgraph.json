@@ -1,9 +1,7 @@
 {
   "dependencies": ["."],
   "graphs": {
-    "flow": "./src/doc_comparer/graph.py:studio_flow",
-    "comparer": "./src/doc_comparer/agents/comparer/__init__.py:studio_build",
-    "writer": "./src/doc_comparer/agents/writer/__init__.py:studio_build"
+    "flow": "./src/doc_comparer/graph.py:studio_flow"
   },
   "env": "./.env"
 }

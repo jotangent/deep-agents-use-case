@@ -11,7 +11,6 @@ from __future__ import annotations
 from ...model import make_model
 from ...skills import Skill, source_path
 from ...corpus import Corpus, make_doc_tools
-from .middleware import MIDDLEWARE
 from .subagents.doc_analyst.tools import TOOLS as DOC_ANALYST_TOOLS
 from .tools import TOOLS
 
@@ -74,16 +73,9 @@ def build(cfg: dict, corpus: Corpus, *, model=None,
         system_prompt=header + a["system_prompt"],
         subagents=subagents,
         skills=[source_path(ROLE)] if a.get("skills") else None,
-        middleware=[TodoListMiddleware(), *MIDDLEWARE],
+        middleware=[TodoListMiddleware()],
         name=ROLE,
     )
 
 
-def studio_build():
-    """Zero-argument factory for LangGraph Studio — see agents/studio_inputs."""
-    from .. import studio_inputs
-
-    return build(*studio_inputs())
-
-
-__all__ = ["build", "studio_build", "ROLE"]
+__all__ = ["build", "ROLE"]
