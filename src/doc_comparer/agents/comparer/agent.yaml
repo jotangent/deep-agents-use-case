@@ -13,7 +13,9 @@ reads: []
 writes: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
 skills: [document-triage, handoff-notes]
 
-# model:            # optional per-agent override, merged over config.yaml model:
+# No `model:` block, so this agent takes the environment's default —
+# DATABRICKS_ENDPOINT or AZURE_OPENAI_DEPLOYMENT, whichever MODEL_PROVIDER
+# selects. The writer next door names its own, per provider.
 
 # Subagents: this agent's own, not a shared pool. One directory name per entry,
 # under subagents/. A subagent inherits its parent's tools and scratchpad, but

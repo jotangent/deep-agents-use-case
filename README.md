@@ -37,12 +37,12 @@ src/doc_comparer/
   corpus.py                PDFs as pages in memory. No langchain, no @tool
   agents/<name>/           ONE DIRECTORY PER AGENT                        TUNE FREELY
     __init__.py            a docstring — the directory is a package, no code
-    agent.yaml             reads/writes globs, skills, subagents, the task
+    agent.yaml             reads/writes globs, skills, subagents, task, model
     prompt.md              the system prompt
     tools.py               make_tools(corpus) — private to this agent
     skills/                SKILL.md procedures only this agent uses
     subagents/<name>/      subagent.yaml, prompt.md, tools.py, skills/
-tests/                     93 tests, no model or workspace
+tests/                     101 tests, no model or workspace
 ARCHITECTURE.md            the split, the modules, the seam, and the traps
 ```
 
@@ -372,7 +372,7 @@ Subagent runs nest automatically under the parent trace. Enabled without a key
 
 Each agent is a directory under `src/doc_comparer/agents/`, and its `agent.yaml`
 holds the contract: `reads`/`writes` globs, `skills:`, the `task:` prompt, an
-optional `model:` override, and the directory names of its subagents. Its
+optional per-provider `model:` name, and the directory names of its subagents. Its
 `prompt.md` holds the system prompt. Every subagent gets the same treatment one
 level down:
 `subagents/<dir>/subagent.yaml` (`name`, `description`, `skills`) plus its own
@@ -395,8 +395,22 @@ declare their own. The directory name is importable (`doc_analyst`) and
 `subagent.yaml`'s `name:` is what the model calls (`doc-analyst`) — the latter
 is authoritative.
 
-A per-agent `model:` override merges over `config.yaml`'s `model:` block, so a
-stage names only the keys it wants to change.
+**A per-agent model is optional, and named per provider.** An `agent.yaml` may
+carry:
+
+```yaml
+model:
+  databricks: databricks-claude-haiku-4-5
+  azure_openai: gpt-5-mini
+```
+
+A name per provider, not a bare string: `databricks-claude-sonnet-4-5` means
+nothing to Azure, and the point of `MODEL_PROVIDER` is that flipping it alone
+keeps the app running. Omit the block, or omit one provider's line, and that
+agent falls back to `DATABRICKS_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` from
+`.env`. The shipped tree shows both: `writer` names a cheaper model on each
+side, `comparer` names none. A key that is not a provider name — `azure:` — is
+rejected at load, naming the agent, rather than silently falling back.
 
 ### 3. Databricks or Azure OpenAI
 

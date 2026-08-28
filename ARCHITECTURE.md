@@ -160,9 +160,10 @@ build_agent(role, cfg, *, tools=(), subagent_tools=None, model=None, header="")
 ```
 
 Everything that differs between agents arrives as data — prompts, globs, skills
-and the model override from the merged config; **tools from the caller, already
-built.** A resource is never a parameter here, never an opaque "deps" bag, never
-anything: this function receives a list of tools and does not look inside it.
+and the optional per-provider model name, all from the merged config; **tools
+from the caller, already built.** A resource is never a parameter here, never
+an opaque "deps" bag, never anything: this function receives a list of tools and
+does not look inside it.
 `header` is the same idea for prose — run-specific context the caller computes
 and this function only concatenates. There is no registry, no `AgentSpec`, no
 per-agent `build()` and no `middleware` key.
@@ -291,6 +292,9 @@ for it to re-survey instead of writing.
 
 **A skill** — a folder in the owner's `skills/` plus its name in that owner's
 `agent.yaml` or `subagent.yaml`. No code.
+
+**A model for one stage** — a `model:` map in that agent's `agent.yaml`, one
+line per provider. No block means the environment's default. No code.
 
 **A subagent** — a directory under the parent's `subagents/`, its name in the
 parent's `subagents:` list, and an entry in `build_flow`'s `subagent_tools` if

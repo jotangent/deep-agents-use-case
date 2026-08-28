@@ -106,6 +106,13 @@ def test_the_task_prompt_comes_from_the_agent_yaml(cfg):
 
 # ── normalize ──────────────────────────────────────────────────────────────
 
+def test_the_shipped_agents_demonstrate_both_model_cases(cfg):
+    """One agent names its own model per provider, the other omits the block —
+    so the shipped tree shows the override and the fallback side by side."""
+    assert set(cfg["agents"]["writer"]["model"]) == {"databricks", "azure_openai"}
+    assert cfg["agents"]["comparer"]["model"] == {}
+
+
 def test_an_agent_with_no_model_block_gets_an_empty_map():
     cfg = _normalize({
         "question": "q",
