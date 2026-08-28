@@ -126,7 +126,8 @@ def load_config(path: str | Path = CONFIG_PATH, *,
                 agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Load config.yaml and every agent directory into one merged dict.
 
-    Values are literal — no ${VAR}. Credentials never appear in the YAML:
+    Values are literal — no variable substitution. Credentials never appear
+    in the YAML:
     model.py and the LangChain SDKs read them from the environment, and .env is
     loaded here so they are there when they do. `agents_dir` is injectable, and
     since skills resolve inside it, that relocates the whole lot.

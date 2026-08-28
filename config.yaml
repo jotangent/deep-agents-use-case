@@ -11,7 +11,7 @@ model:
   provider: databricks
   # No temperature or max_tokens: left at each model's defaults. Reasoning
   # models reject an explicit temperature, and the endpoint name does not say
-  # which you have. Pin them in core/model.py if you ever need to.
+  # which you have. Pin them in src/doc_comparer/model.py if you ever need to.
 
   # Used when provider is `databricks`.
   # Auth: DATABRICKS_HOST + DATABRICKS_TOKEN, or ambient inside a notebook.

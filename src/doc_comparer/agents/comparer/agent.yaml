@@ -4,7 +4,7 @@
 # `writes` globs claim are handed to the next stage. Messages are never passed
 # between stages: the scratchpad is the handoff.
 #
-# `skills` names folders in this agent's skills/, or in shared/skills/. Each
+# `skills` names folders in THIS agent's skills/ — there is no shared pool. Each
 # one's name and description go into this agent's system prompt; the body is
 # read on demand, so a long procedure costs two lines of context until it is
 # actually used.

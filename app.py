@@ -366,7 +366,7 @@ with st.sidebar:
     st.subheader("Tracing")
     st.write(setup_langsmith(cfg["langsmith"]))
 
-    # The stage list comes from graph.py, the rest from the config, so a skill
+    # The stage list comes from flow.py, the rest from the config, so a skill
     # or a subagent added under agents/ appears here unchanged.
     st.subheader("Flow")
     st.write(" → ".join(stage_names(cfg)))

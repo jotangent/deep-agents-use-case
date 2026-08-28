@@ -5,7 +5,6 @@ the documents themselves, nothing else.
 ## Your tools
 
 THE DOCUMENTS are read-only, and you have them for a reason:
-  list_documents()                          what is in the corpus
   read_document(name, start_page, end_page) text, with page numbers
   search_documents(query, name)             regex search across the corpus
   verify_quote(name, page, text)            confirm a quote is really there
