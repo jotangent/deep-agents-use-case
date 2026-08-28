@@ -25,7 +25,7 @@ src/doc_comparer/
     skills/                SKILL.md procedures only this agent uses
     subagents/<name>/      subagent.yaml, prompt.md, tools.py, skills/
   agents/registry.py       name -> build callable; how the graph finds them
-  harness/                 model, tracing, the skills library, streaming
+  core/                    model, tracing, the skills library, streaming
   shared/                  tools/corpus.py and the skills two agents both use
   config.py                assemble config.yaml + every agent.yaml into one dict
   state.py                 FlowState, the scratchpad reducer, the glob select
@@ -45,7 +45,7 @@ Three layers, and the directories say which is which:
 |---|---|---|
 | Runtime harness | `deepagents`, in the lockfile | The agent loop, the scratchpad, subagent delegation, `SkillsMiddleware`. Not ours. |
 | Per-agent harness | `agents/<name>/` | Everything one agent is. Same eight entries for every agent, whether or not each is used. |
-| Orchestration | `graph.py`, `state.py`, `harness/`, `app.py`, `apps/cli.py` | What runs the agents, in what order, and how you watch it. Names no agent. |
+| Orchestration | `graph.py`, `state.py`, `core/`, `app.py`, `apps/cli.py` | What runs the agents, in what order, and how you watch it. Names no agent. |
 
 ## The flow
 

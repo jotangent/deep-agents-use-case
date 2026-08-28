@@ -20,7 +20,7 @@ agent's skills, and `AGENTS` in registry.py, which is how the graph reaches them
 
 from __future__ import annotations
 
-from ..harness.skills import Skill, load_library, mount, resolve
+from ..core.skills import Skill, load_library, mount, resolve
 
 
 def skill_files(cfg: dict, role: str | None = None,

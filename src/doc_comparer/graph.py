@@ -29,8 +29,8 @@ from langgraph.types import interrupt
 
 from .agents import skill_files
 from .agents.registry import AGENTS
-from .harness.skills import Skill, is_mounted
-from .harness.stream import stream
+from .core.skills import Skill, is_mounted
+from .core.stream import stream
 from .io.renderer import Renderer
 from .shared.tools.corpus import Corpus
 from .state import FlowState, select

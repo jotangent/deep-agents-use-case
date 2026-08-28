@@ -84,7 +84,7 @@ work_task01/
 │   │   └── writer/       the identical file set: agent.yaml, prompt.md,
 │   │                     task.md, tools.py, middleware.py, skills/, subagents/
 │   │
-│   ├── harness/          the reusable harness — names no agent
+│   ├── core/             the shared modules — names no agent
 │   │   ├── model.py      make_model, the Azure deployment-name rule
 │   │   ├── tracing.py    setup_langsmith
 │   │   ├── skills.py     every skills/ root → per-agent scratchpad mounts
@@ -160,9 +160,9 @@ which is which:
               harness           prompt.md · agent.yaml · tools.py ·
                                 middleware.py · skills/ · subagents/
                                      \                    /
-              runtime           harness/  (model, tracing, skills, stream)
-              harness                          +
-                                deepagents  (the agent loop, in the lockfile)
+              plumbing          core/  (model, tracing, skills, stream)
+                                                 +
+              runtime harness   deepagents  (the agent loop, in the lockfile)
 ```
 
 | Layer | Owns | Changes when |
@@ -228,7 +228,7 @@ Two conventions carry most of the design:
 **Deliberately absent:** `temperature` and `max_tokens`. Reasoning models reject
 an explicit temperature on both providers, and an endpoint or deployment name
 does not reveal which kind you have. Both are left at the model's own defaults;
-pin them in `doc_comparer/harness/model.py` if you ever need to.
+pin them in `doc_comparer/core/model.py` if you ever need to.
 
 ### `apps/cli.py` — 96 lines, the terminal interface
 
@@ -426,7 +426,7 @@ Framework) — kept as a realistic corpus to point a run at. Gitignored.
 
 ## 3. `src/doc_comparer/` — the package
 
-Orchestration, a reusable harness, and one directory per agent. No module
+Orchestration, a set of shared modules, and one directory per agent. No module
 outside `agents/` names a stage except `graph.py`, which wires them by hand, and
 that is deliberate.
 
@@ -534,7 +534,7 @@ read an error message and correct itself, but an exception kills the run. The
 docstrings are prompt surface, and say what to call first and when to search
 before reading.
 
-### `harness/skills.py` — 202 lines
+### `core/skills.py` — 202 lines
 
 **Purpose:** the skills library, and the mount that makes a skill visible to
 exactly one agent.
@@ -609,7 +609,7 @@ package* needs it. Today that is one skill:
 Adding a skill is a folder in an agent's `skills/` plus a name in its
 `agent.yaml`. No code.
 
-### `harness/model.py` — 47 lines and `harness/tracing.py` — 24 lines
+### `core/model.py` — 47 lines and `core/tracing.py` — 24 lines
 
 **Purpose:** the chat model, and turning tracing on. Neither names an agent.
 
@@ -633,7 +633,7 @@ Adding a skill is a folder in an agent's `skills/` plus a name in its
   docstring carries the warning that trace payloads include tool outputs — here,
   document text.
 
-### `harness/stream.py` — 39 lines
+### `core/stream.py` — 39 lines
 
 **Purpose:** stream any graph, or one bare agent, through a `Renderer`.
 
@@ -1144,5 +1144,5 @@ layout. Only two reach the orchestration layer — adding a stage and adding a
 gate, both `graph.py` plus one line in `registry.py`. The other reasons to open
 the rest of the package are a new graph shape (a branch, a loop, a fan-out —
 also `graph.py`), a new document format alongside PDFs
-(`shared/tools/corpus.py`), a third provider (`harness/model.py`), or a
+(`shared/tools/corpus.py`), a third provider (`core/model.py`), or a
 different way of watching a run (`io/renderer.py`).

@@ -24,7 +24,7 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
-from .harness.skills import Skill, load_library, resolve
+from .core.skills import Skill, load_library, resolve
 from .paths import AGENTS_DIR, CONFIG_PATH, ENV_PATH
 
 _ENV = re.compile(r"\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}")

@@ -2,8 +2,10 @@
 
 Three layers, and the directories say which is which:
 
-    harness/   the runtime harness this project owns — model, tracing, the
-               skills library, streaming. Names no agent.
+    core/      the shared modules this project owns — model, tracing, the
+               skills library, streaming. The plumbing around a run, not the
+               agent harness: that is deepagents, in the lockfile. Names no
+               agent.
     agents/    one directory per agent, each holding everything that agent is:
                its prompts, its globs, its tools, its skills, its subagents.
     the rest   orchestration — config.py assembles the merged config, state.py
@@ -27,7 +29,7 @@ from .config import load_config
 from .graph import (
     GATES, STAGES, build_flow, pending_review, run_flow, stage_names,
 )
-from .harness import (
+from .core import (
     Skill, load_library, mount, resolve, run, setup_langsmith, stream,
 )
 from .io.renderer import Renderer

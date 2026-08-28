@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 
-from ..harness.skills import is_mounted
+from ..core.skills import is_mounted
 
 MARKS = {"pending": "○", "in_progress": "◐", "completed": "●"}
 SCRATCH = {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "delete"}

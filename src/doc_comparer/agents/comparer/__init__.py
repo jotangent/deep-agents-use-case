@@ -8,8 +8,8 @@ alike.
 
 from __future__ import annotations
 
-from ...harness.model import make_model
-from ...harness.skills import Skill, source_path
+from ...core.model import make_model
+from ...core.skills import Skill, source_path
 from ...shared.tools.corpus import Corpus, make_doc_tools
 from .middleware import MIDDLEWARE
 from .subagents.doc_analyst.tools import TOOLS as DOC_ANALYST_TOOLS
