@@ -1,6 +1,6 @@
 """Skills tests. No model, no Databricks, no Azure, no network.
 
-    pytest -q tests/unit/test_skills.py
+    pytest -q tests/test_skills.py
 
 Skills resolve per owner, against that owner's own skills/ folder — there is no
 merged library. These cover that lookup, the per-owner mount, and the

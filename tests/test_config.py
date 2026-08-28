@@ -1,6 +1,6 @@
 """Config tests. No model, no Databricks, no Azure, no network.
 
-    pytest -q tests/unit/test_config.py
+    pytest -q tests/test_config.py
 
 The config arrives in pieces — config.yaml plus one directory per agent — and
 has to leave as one merged dict of a fixed shape, because graph.py, the diagram
@@ -20,7 +20,7 @@ from doc_comparer import load_config
 from doc_comparer.config import _normalize
 from doc_comparer.config import AGENTS_DIR, CONFIG_PATH
 
-from tests.unit.test_skills import write_skill
+from tests.test_skills import write_skill
 
 
 @pytest.fixture(scope="module")

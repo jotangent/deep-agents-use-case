@@ -59,6 +59,21 @@ class Conversations(Capturing):
         return super()._generate(messages, stop, run_manager, **kw)
 
 
+class Binding(Capturing):
+    """Capturing, plus the set of tool names bound for every agent it speaks for.
+
+    A subagent's tools are never on the parent's compiled graph — deepagents
+    binds them when it builds the subagent — so watching the bind is the only
+    way to see what `doc-analyst` actually inherited.
+    """
+
+    bound: list = []
+
+    def bind_tools(self, tools, **kw):  # noqa: ANN001
+        self.bound.append({getattr(t, "name", str(t)) for t in tools})
+        return self
+
+
 def call(name: str, args: dict, id_: str) -> AIMessage:
     return AIMessage(content="", tool_calls=[{"name": name, "args": args,
                                               "id": id_, "type": "tool_call"}])
@@ -95,6 +110,21 @@ def writer_script() -> list:
 def models(writer=None) -> dict:
     return {"comparer": Scripted(script=comparer_script()),
             "writer": writer if writer is not None else Scripted(script=writer_script())}
+
+
+def text_corpus(folder, docs: dict) -> "Corpus":
+    """A real Corpus whose page text is set by hand.
+
+    `blank_corpus` writes PDFs with no extractable text, which is all the flow
+    tests need. A tool that searches page text needs KNOWN text, and writing it
+    into a PDF only to extract it back would test pypdf rather than the tool.
+    Everything else — resolve(), the docs mapping — is the real thing.
+    """
+    from doc_comparer import Corpus
+
+    c = Corpus(blank_corpus(folder, tuple((n, len(p)) for n, p in docs.items())), {})
+    c.docs = {n: list(p) for n, p in docs.items()}
+    return c
 
 
 def blank_corpus(folder, docs=(("alpha", 2), ("beta", 3))):

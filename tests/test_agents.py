@@ -1,0 +1,292 @@
+"""What each agent is built with. No model, no provider, no network.
+
+    pytest -q tests/test_agents.py
+
+One `build_agent` assembles every agent from its directory, so what is worth
+asserting is what that directory produced: the tools each agent got and the ones
+it did NOT, that the comparer can delegate to `doc-analyst`, that the subagent
+inherits the parent's tools rather than being given its own, that granted skills
+reach the system prompt, and that each agent's skills are its own.
+
+The two example tools are unit-tested here too, against a corpus with known page
+text — that is where a tool's behaviour is cheapest to pin down.
+"""
+
+from __future__ import annotations
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from doc_comparer import Corpus, Renderer, build_agent, load_config, run, skill_files
+from doc_comparer.config import REPO_ROOT
+
+from tests.helpers import Binding, Capturing, Scripted, blank_corpus, call, text_corpus
+
+
+@pytest.fixture(scope="module")
+def cfg() -> dict:
+    return load_config()
+
+
+@pytest.fixture(scope="module")
+def corpus() -> Corpus:
+    folder = REPO_ROOT / "docs"
+    if not list(folder.glob("*.pdf")):
+        pytest.skip("no PDFs in docs/ — drop a few there to run the corpus tests")
+    return Corpus(folder, {"max_read_pages": 3, "max_results": 5})
+
+
+@pytest.fixture(scope="module")
+def one_page(tmp_path_factory) -> Corpus:
+    return Corpus(blank_corpus(tmp_path_factory.mktemp("agent-pdfs"), (("alpha", 1),)), {})
+
+
+def tools_of(agent) -> dict:
+    return agent.get_graph().nodes["tools"].data.tools_by_name
+
+
+# ── what each agent is built with ──────────────────────────────────────────
+
+def test_write_todos_and_subagents_are_installed(one_page, cfg):
+    """write_todos is opt-in via TodoListMiddleware — if someone drops it,
+    planning silently disappears and the PLAN panel goes blank forever."""
+    agent = build_agent("comparer", cfg, one_page,
+                        model=Scripted(script=[AIMessage(content="hi")]))
+    tools = tools_of(agent)
+    assert "write_todos" in tools, "TodoListMiddleware missing — no planning tool"
+    assert "task" in tools
+    for name in ("list_documents", "read_document", "search_documents"):
+        assert name in tools
+    for name in ("write_file", "read_file", "ls"):
+        assert name in tools, "subagents need the scratchpad to write notes"
+    assert "doc-analyst" in str(tools["task"].description)
+
+
+def test_each_agent_gets_its_own_private_tools_and_not_the_others(one_page, cfg):
+    """The AGENTS table is the whole of it: a tool listed for one role must not
+    turn up on another."""
+    model = Scripted(script=[AIMessage(content="hi")])
+    comparer = tools_of(build_agent("comparer", cfg, one_page, model=model))
+    writer = tools_of(build_agent("writer", cfg, one_page, model=model))
+
+    assert "document_outline" in comparer and "verify_quote" not in comparer
+    assert "verify_quote" in writer and "document_outline" not in writer
+
+
+def test_the_subagent_inherits_the_parents_tools(one_page, cfg):
+    """doc_analyst's make_tools returns [], so build_agent leaves `tools` out of
+    its spec entirely and deepagents hands it the comparer's — the scratchpad it
+    needs to write notes, and document_outline. A non-empty list would OVERRIDE
+    that inheritance, which is the trap this test exists to catch."""
+    model = Binding(script=[
+        call("task", {"description": "Read alpha", "subagent_type": "doc-analyst"}, "1"),
+        AIMessage(content="analyst done"),
+        AIMessage(content="comparer done"),
+    ])
+    model.bound = []
+    agent = build_agent("comparer", cfg, one_page, model=model)
+    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
+
+    inherited = model.bound[-1]
+    assert {"document_outline", "write_file", "read_document"} <= inherited
+    assert "verify_quote" not in inherited
+
+
+def test_end_to_end_with_scripted_model(corpus, cfg, capsys):
+    name = next(iter(corpus.docs))
+    agent = build_agent("comparer", cfg, corpus, model=Scripted(script=[
+        call("write_todos", {"todos": [
+            {"content": "Survey documents", "status": "in_progress"},
+            {"content": "Write comparison", "status": "pending"}]}, "1"),
+        call("list_documents", {}, "2"),
+        call("read_document", {"name": name, "start_page": 1, "end_page": 1}, "3"),
+        call("read_document", {"name": "no-such-doc"}, "4"),          # must error, not crash
+        call("write_file", {"file_path": "/survey.md", "content": f"{name} p.1"}, "5"),
+        call("write_todos", {"todos": [
+            {"content": "Survey documents", "status": "completed"},
+            {"content": "Write comparison", "status": "in_progress"}]}, "6"),
+        call("write_file", {"file_path": "/COMPARISON.md",
+                            "content": f"# Comparison\nEvidence: {name} p.1"}, "7"),
+        AIMessage(content="Done. /COMPARISON.md written."),
+    ]))
+
+    renderer = Renderer({"show_thinking": True, "truncate": 150})
+    final = run(agent, "compare them", {"recursion_limit": 50}, renderer)
+    out = capsys.readouterr().out
+
+    files = final.get("files") or {}
+    assert "/COMPARISON.md" in files and "/survey.md" in files
+    body = files["/COMPARISON.md"]
+    assert "Comparison" in (body["content"] if isinstance(body, dict) else body)
+
+    assert "PLAN" in out and "Survey documents" in out
+    assert "◐" in out and "●" in out              # plan transitions visible
+    assert "list_documents" in out
+    assert "scratchpad created" in out
+    assert "✗ read_document" in out               # bad doc surfaced as an error line
+    assert renderer.stats["errors"] == 1
+    assert renderer.stats["tools"] >= 5
+
+
+def test_thinking_can_be_switched_off(one_page, cfg, capsys):
+    agent = build_agent("comparer", cfg, one_page, model=Scripted(script=[
+        call("write_todos", {"todos": [{"content": "hidden", "status": "pending"}]}, "1"),
+        AIMessage(content="done"),
+    ]))
+    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
+    assert "hidden" not in capsys.readouterr().out
+
+
+# ── the contract between them ──────────────────────────────────────────────
+
+def test_comparer_does_not_write_the_report(cfg):
+    """The prompt split is only real if the contract enforces it."""
+    assert "/COMPARISON.md" not in cfg["agents"]["comparer"]["writes"]
+    assert "/handoff.md" in cfg["agents"]["comparer"]["writes"]
+
+
+def test_writer_keeps_source_access(cfg):
+    """Without read_document it cannot settle the disputes /handoff.md names."""
+    assert "read_document" in cfg["agents"]["writer"]["system_prompt"]
+    assert "search_documents" in cfg["agents"]["writer"]["system_prompt"]
+
+
+def test_subagents_belong_to_one_agent_not_a_shared_pool(cfg):
+    """Each agent carries its own specs, read from its own subagents/ directory,
+    so nothing is drawn by name from a pool and the writer cannot reach the
+    comparer's analyst."""
+    assert [s["name"] for s in cfg["agents"]["comparer"]["subagents"]] == ["doc-analyst"]
+    assert cfg["agents"]["writer"]["subagents"] == []
+    assert "subagents" not in cfg
+
+
+# ── skills reach the prompt, and only their owner's ────────────────────────
+
+def test_granted_skills_reach_the_system_prompt(one_page, cfg):
+    """The whole point. A skill on disk and named in the YAML is worth nothing
+    unless its description lands in the prompt with a path to read."""
+    model = Capturing(script=[AIMessage(content="done")])
+    model.prompts = []
+    agent = build_agent("writer", cfg, one_page, model=model)
+    run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}),
+        files=skill_files(cfg, "writer"))
+
+    prompt = model.prompts[0]
+    assert "## Skills System" in prompt
+    for name in ("comparison-report", "evidence-citations"):
+        assert f"**{name}**" in prompt
+        assert f"/skills/writer/{name}/SKILL.md" in prompt
+
+
+def test_an_agent_without_skills_gets_no_skills_section(one_page, cfg):
+    """`skills=None` rather than an empty source list — an empty one still
+    prints a Skills System block telling the model to go create some."""
+    bare = {**cfg, "agents": {**cfg["agents"],
+                              "writer": {**cfg["agents"]["writer"], "skills": []}}}
+    model = Capturing(script=[AIMessage(content="done")])
+    model.prompts = []
+    agent = build_agent("writer", bare, one_page, model=model)
+    run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}))
+    assert "## Skills System" not in model.prompts[0]
+
+
+def test_a_subagents_skills_are_not_the_parents(one_page, cfg):
+    """Both mounts live in the same state, so scoping is real only if each side
+    is pointed at its own namespace."""
+    model = Capturing(script=[
+        call("task", {"description": "Read alpha", "subagent_type": "doc-analyst"}, "1"),
+        AIMessage(content="analyst done"),
+        AIMessage(content="comparer done"),
+    ])
+    model.prompts = []
+    agent = build_agent("comparer", cfg, one_page, model=model)
+    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}),
+        files=skill_files(cfg, "comparer"))
+
+    parent, sub = model.prompts[0], model.prompts[1]
+    assert "/skills/comparer/handoff-notes/SKILL.md" in parent
+    assert "evidence-citations" not in parent, "comparer was not granted it"
+    assert "/skills/doc-analyst/evidence-citations/SKILL.md" in sub
+    assert "handoff-notes" not in sub, "doc-analyst was not granted it"
+
+
+# ── the example tools ──────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def quotable(tmp_path_factory) -> Corpus:
+    return text_corpus(tmp_path_factory.mktemp("tool-pdfs"), {
+        "alpha": ["Systems SHALL be documented\nbefore deployment.",
+                  "Nothing of interest here."],
+        "beta": ["Systems SHALL be documented before deployment."],
+    })
+
+
+def tool(corpus, role: str, name: str):
+    from doc_comparer.agent import AGENTS
+
+    return {t.name: t for t in AGENTS[role]["tools"](corpus)}[name]
+
+
+# -- verify_quote --
+
+def test_verify_quote_confirms_a_quote_on_the_right_page(quotable):
+    verify = tool(quotable, "writer", "verify_quote")
+    out = verify.invoke({"name": "alpha", "page": 1, "text": "SHALL be documented"})
+    assert out.startswith("OK") and "alpha p.1" in out
+
+
+def test_verify_quote_names_the_page_it_is_actually_on(quotable):
+    """The useful answer when a citation is wrong is the right page, not a no."""
+    verify = tool(quotable, "writer", "verify_quote")
+    out = verify.invoke({"name": "alpha", "page": 2, "text": "SHALL be documented"})
+    assert out.startswith("NOT on p.2") and "alpha p.1" in out
+
+
+def test_verify_quote_rejects_an_invented_quote(quotable):
+    verify = tool(quotable, "writer", "verify_quote")
+    out = verify.invoke({"name": "alpha", "page": 1, "text": "audited every quarter"})
+    assert out.startswith("NOT FOUND")
+
+
+def test_verify_quote_survives_a_line_break_mid_quote(quotable):
+    """PDF extraction breaks lines wherever the page did. A correct quote must
+    not fail because the source wrapped it."""
+    verify = tool(quotable, "writer", "verify_quote")
+    out = verify.invoke({"name": "alpha", "page": 1,
+                         "text": "documented before deployment"})
+    assert out.startswith("OK")
+
+
+def test_verify_quote_returns_errors_as_text(quotable):
+    verify = tool(quotable, "writer", "verify_quote")
+    assert verify.invoke({"name": "nope", "page": 1, "text": "x"}).startswith("ERROR:")
+    assert verify.invoke({"name": "alpha", "page": 9, "text": "x"}).startswith("ERROR:")
+
+
+# -- document_outline --
+
+def test_document_outline_finds_headings(tmp_path_factory):
+    corpus = text_corpus(tmp_path_factory.mktemp("outline-pdfs"), {
+        "alpha": ["1. Scope And Purpose\nThis section explains the scope.",
+                  "2 Governance\nMore prose that ends with a full stop."],
+    })
+    outline = tool(corpus, "comparer", "document_outline")
+    out = outline.invoke({"name": "alpha"})
+    assert "p.1: 1. Scope And Purpose" in out
+    assert "p.2: 2 Governance" in out
+    assert "This section explains" not in out, "prose is not a heading"
+
+
+def test_document_outline_says_so_when_there_are_none(tmp_path_factory):
+    """A scanned PDF has no headings to find, and the model needs to be told to
+    fall back rather than conclude the document is empty."""
+    corpus = text_corpus(tmp_path_factory.mktemp("noheads-pdfs"),
+                         {"alpha": ["just prose, all lower case and ending in a stop."]})
+    outline = tool(corpus, "comparer", "document_outline")
+    out = outline.invoke({"name": "alpha"})
+    assert "No headings found" in out and "read_document" in out
+
+
+def test_document_outline_returns_errors_as_text(quotable):
+    outline = tool(quotable, "comparer", "document_outline")
+    assert outline.invoke({"name": "nope"}).startswith("ERROR:")

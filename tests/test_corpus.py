@@ -1,6 +1,6 @@
 """Corpus tests. No model, no Databricks, no Azure, no network.
 
-    pytest -q tests/unit/test_corpus.py
+    pytest -q tests/test_corpus.py
 
 Covers PDF extraction, page citations — the thing the whole project rests on,
 because a policy claim without a page number is unusable — and the tools that
