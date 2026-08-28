@@ -17,10 +17,34 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from doc_comparer import Corpus, Renderer, build_agent, load_config, run, skill_files
-from doc_comparer.config import REPO_ROOT
+from doc_comparer.agent import build_agent
+from doc_comparer.agents.comparer import tools as comparer_tools
+from doc_comparer.agents.comparer.subagents.doc_analyst import tools as analyst_tools
+from doc_comparer.agents.writer import tools as writer_tools
+from doc_comparer.config import REPO_ROOT, load_config
+from doc_comparer.corpus import Corpus
+from doc_comparer.nodes import run
+from doc_comparer.renderer import Renderer
+from doc_comparer.skills import skill_files
 
 from tests.helpers import Binding, Capturing, Scripted, blank_corpus, call, text_corpus
+
+# What flow.py does at the seam, done once here: the app owns the tools, and
+# build_agent is handed a list it does not look inside.
+TOOLS = {"comparer": comparer_tools, "writer": writer_tools}
+SUBAGENTS = {"comparer": {"doc-analyst": analyst_tools}, "writer": {}}
+
+
+def agent(role: str, cfg: dict, corpus, model):
+    return build_agent(
+        role, cfg, model=model,
+        tools=TOOLS[role].make_tools(corpus),
+        subagent_tools={n: m.make_tools(corpus)
+                        for n, m in SUBAGENTS[role].items()})
+
+
+def tool(corpus, role: str, name: str):
+    return {t.name: t for t in TOOLS[role].make_tools(corpus)}[name]
 
 
 @pytest.fixture(scope="module")
@@ -41,8 +65,8 @@ def one_page(tmp_path_factory) -> Corpus:
     return Corpus(blank_corpus(tmp_path_factory.mktemp("agent-pdfs"), (("alpha", 1),)), {})
 
 
-def tools_of(agent) -> dict:
-    return agent.get_graph().nodes["tools"].data.tools_by_name
+def tools_of(built) -> dict:
+    return built.get_graph().nodes["tools"].data.tools_by_name
 
 
 # ── what each agent is built with ──────────────────────────────────────────
@@ -50,9 +74,8 @@ def tools_of(agent) -> dict:
 def test_write_todos_and_subagents_are_installed(one_page, cfg):
     """write_todos is opt-in via TodoListMiddleware — if someone drops it,
     planning silently disappears and the PLAN panel goes blank forever."""
-    agent = build_agent("comparer", cfg, one_page,
-                        model=Scripted(script=[AIMessage(content="hi")]))
-    tools = tools_of(agent)
+    tools = tools_of(agent("comparer", cfg, one_page,
+                           Scripted(script=[AIMessage(content="hi")])))
     assert "write_todos" in tools, "TodoListMiddleware missing — no planning tool"
     assert "task" in tools
     for name in ("list_documents", "read_document", "search_documents"):
@@ -63,11 +86,11 @@ def test_write_todos_and_subagents_are_installed(one_page, cfg):
 
 
 def test_each_agent_gets_its_own_private_tools_and_not_the_others(one_page, cfg):
-    """The AGENTS table is the whole of it: a tool listed for one role must not
-    turn up on another."""
+    """Each agent's tools.py is the whole of it: a tool one agent wraps must
+    not turn up on another."""
     model = Scripted(script=[AIMessage(content="hi")])
-    comparer = tools_of(build_agent("comparer", cfg, one_page, model=model))
-    writer = tools_of(build_agent("writer", cfg, one_page, model=model))
+    comparer = tools_of(agent("comparer", cfg, one_page, model))
+    writer = tools_of(agent("writer", cfg, one_page, model))
 
     assert "document_outline" in comparer and "verify_quote" not in comparer
     assert "verify_quote" in writer and "document_outline" not in writer
@@ -84,8 +107,8 @@ def test_the_subagent_inherits_the_parents_tools(one_page, cfg):
         AIMessage(content="comparer done"),
     ])
     model.bound = []
-    agent = build_agent("comparer", cfg, one_page, model=model)
-    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
+    built = agent("comparer", cfg, one_page, model)
+    run(built, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
 
     inherited = model.bound[-1]
     assert {"document_outline", "write_file", "read_document"} <= inherited
@@ -94,7 +117,7 @@ def test_the_subagent_inherits_the_parents_tools(one_page, cfg):
 
 def test_end_to_end_with_scripted_model(corpus, cfg, capsys):
     name = next(iter(corpus.docs))
-    agent = build_agent("comparer", cfg, corpus, model=Scripted(script=[
+    built = agent("comparer", cfg, corpus, Scripted(script=[
         call("write_todos", {"todos": [
             {"content": "Survey documents", "status": "in_progress"},
             {"content": "Write comparison", "status": "pending"}]}, "1"),
@@ -111,7 +134,7 @@ def test_end_to_end_with_scripted_model(corpus, cfg, capsys):
     ]))
 
     renderer = Renderer({"show_thinking": True, "truncate": 150})
-    final = run(agent, "compare them", {"recursion_limit": 50}, renderer)
+    final = run(built, "compare them", {"recursion_limit": 50}, renderer)
     out = capsys.readouterr().out
 
     files = final.get("files") or {}
@@ -129,11 +152,11 @@ def test_end_to_end_with_scripted_model(corpus, cfg, capsys):
 
 
 def test_thinking_can_be_switched_off(one_page, cfg, capsys):
-    agent = build_agent("comparer", cfg, one_page, model=Scripted(script=[
+    built = agent("comparer", cfg, one_page, Scripted(script=[
         call("write_todos", {"todos": [{"content": "hidden", "status": "pending"}]}, "1"),
         AIMessage(content="done"),
     ]))
-    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
+    run(built, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}))
     assert "hidden" not in capsys.readouterr().out
 
 
@@ -167,8 +190,8 @@ def test_granted_skills_reach_the_system_prompt(one_page, cfg):
     unless its description lands in the prompt with a path to read."""
     model = Capturing(script=[AIMessage(content="done")])
     model.prompts = []
-    agent = build_agent("writer", cfg, one_page, model=model)
-    run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}),
+    built = agent("writer", cfg, one_page, model)
+    run(built, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}),
         files=skill_files(cfg, "writer"))
 
     prompt = model.prompts[0]
@@ -185,8 +208,8 @@ def test_an_agent_without_skills_gets_no_skills_section(one_page, cfg):
                               "writer": {**cfg["agents"]["writer"], "skills": []}}}
     model = Capturing(script=[AIMessage(content="done")])
     model.prompts = []
-    agent = build_agent("writer", bare, one_page, model=model)
-    run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}))
+    built = agent("writer", bare, one_page, model)
+    run(built, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}))
     assert "## Skills System" not in model.prompts[0]
 
 
@@ -199,8 +222,8 @@ def test_a_subagents_skills_are_not_the_parents(one_page, cfg):
         AIMessage(content="comparer done"),
     ])
     model.prompts = []
-    agent = build_agent("comparer", cfg, one_page, model=model)
-    run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}),
+    built = agent("comparer", cfg, one_page, model)
+    run(built, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}),
         files=skill_files(cfg, "comparer"))
 
     parent, sub = model.prompts[0], model.prompts[1]
@@ -219,12 +242,6 @@ def quotable(tmp_path_factory) -> Corpus:
                   "Nothing of interest here."],
         "beta": ["Systems SHALL be documented before deployment."],
     })
-
-
-def tool(corpus, role: str, name: str):
-    from doc_comparer.agent import AGENTS
-
-    return {t.name: t for t in AGENTS[role]["tools"](corpus)}[name]
 
 
 # -- verify_quote --

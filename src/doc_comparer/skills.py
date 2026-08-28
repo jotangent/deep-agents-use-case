@@ -54,8 +54,8 @@ def mount(owned: dict[str, dict[str, str]], mount_at: str = MOUNT) -> dict[str, 
     `owned` maps an owner — an agent role or a subagent name — to the skills it
     was granted. The result is passed as an agent's `files` at invoke time and
     read back out by SkillsMiddleware through the state backend. Namespacing is
-    what makes the grant per-agent rather than per-run: the writer's source is
-    `/skills/writer/`, so it sees exactly the skills its agent.yaml names and
+    what makes the grant per-agent rather than per-run: an owner's source is
+    `/skills/<owner>/`, so it sees exactly the skills its own yaml names and
     none of the ones a subagent was given.
     """
     return {f"{mount_at}/{owner}/{name}/SKILL.md": _file_data(text)

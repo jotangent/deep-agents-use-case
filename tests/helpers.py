@@ -120,7 +120,7 @@ def text_corpus(folder, docs: dict) -> "Corpus":
     into a PDF only to extract it back would test pypdf rather than the tool.
     Everything else — resolve(), the docs mapping — is the real thing.
     """
-    from doc_comparer import Corpus
+    from doc_comparer.corpus import Corpus
 
     c = Corpus(blank_corpus(folder, tuple((n, len(p)) for n, p in docs.items())), {})
     c.docs = {n: list(p) for n, p in docs.items()}

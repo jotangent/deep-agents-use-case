@@ -23,12 +23,13 @@ from langgraph.graph import END, START, StateGraph
 
 from langgraph.types import Command
 
-from doc_comparer import (
-    AGENTS, Corpus, FlowState, Renderer, build_flow, file_merge, load_config,
-    pending_review, run_flow, select, stage_names, stream,
+from doc_comparer.config import load_config
+from doc_comparer.corpus import Corpus
+from doc_comparer.flow import build_flow, ingest_node, run_flow, stage_names
+from doc_comparer.nodes import (
+    FlowState, deep_node, file_merge, pending_review, select, stream,
 )
-from doc_comparer.flow import ingest_node
-from doc_comparer.nodes import deep_node
+from doc_comparer.renderer import Renderer
 from doc_comparer.skills import is_mounted
 
 from tests.helpers import (
@@ -116,12 +117,10 @@ def test_stage_names_are_the_graphs_nodes_and_gates_only_when_they_pause(corpus,
         ["ingest", "comparer", "review_compare", "writer", "review_report"]
 
 
-def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg, monkeypatch):
-    """A third stage is a directory under agents/, one entry in the AGENTS
-    table, and a node and an edge in graph.py — no new Python at all. The entry
-    below is the whole of it; `build_agent` does the rest from the config."""
-    monkeypatch.setitem(AGENTS, "reviewer", {"tools": lambda c: [],
-                                             "subagent_tools": {}})
+def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg):
+    """A third stage is a directory under agents/ plus a node and an edge in
+    flow.py — no registry entry and no new Python. The config below stands in
+    for the directory; `deep_node` does the rest."""
     extended = {**cfg, "agents": {**cfg["agents"], "reviewer": {
         "system_prompt": "You check the report against the notes.",
         "task_prompt": "Review /COMPARISON.md.",
@@ -138,8 +137,7 @@ def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg, monkeypatch):
     g = StateGraph(FlowState)
     g.add_node("ingest", ingest_node(corpus))
     for role in ("comparer", "writer", "reviewer"):
-        g.add_node(role, deep_node(role, extended, corpus=corpus,
-                                   model=stage_models[role]))
+        g.add_node(role, deep_node(role, extended, model=stage_models[role]))
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "comparer")
     g.add_edge("comparer", "writer")

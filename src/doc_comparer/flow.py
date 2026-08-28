@@ -13,6 +13,9 @@ import os
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from .agents.comparer import tools as comparer_tools
+from .agents.comparer.subagents.doc_analyst import tools as doc_analyst_tools
+from .agents.writer import tools as writer_tools
 from .config import load_config
 from .corpus import Corpus
 from .nodes import (
@@ -69,10 +72,24 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     provider. The gates are always wired; `review.enabled` decides whether they
     pause, so a disabled run is the linear graph with two no-ops in it.
     """
-    models = models or {}
+    header = ("# This run\nCorpus:\n" +
+              "\n".join(f"  - {n} ({len(p)} pages)"
+                        for n, p in corpus.docs.items()) + "\n\n")
+
+    # The corpus becomes tool lists and a prompt header here, and nothing
+    # downstream of this line knows what it was.
+    tools = {"comparer": comparer_tools.make_tools(corpus),
+             "writer": writer_tools.make_tools(corpus)}
+    subagent_tools = {
+        # Keyed by the name deepagents delegates to, not the directory name.
+        "comparer": {"doc-analyst": doc_analyst_tools.make_tools(corpus)},
+        "writer": {},
+    }
 
     def stage(role: str):
-        return deep_node(role, cfg, corpus=corpus, model=models.get(role))
+        return deep_node(role, cfg, tools=tools[role],
+                         subagent_tools=subagent_tools[role], header=header,
+                         model=(models or {}).get(role))
 
     g = StateGraph(FlowState)
     g.add_node("ingest", ingest_node(corpus))

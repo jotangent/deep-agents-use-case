@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from doc_comparer import load_config, mount, skill_files, source_path
-from doc_comparer.config import AGENTS_DIR, _normalize
-from doc_comparer.skills import is_mounted, read_skills, skills_dir
+from doc_comparer.config import AGENTS_DIR, _normalize, load_config
+from doc_comparer.skills import (
+    is_mounted, mount, read_skills, skill_files, skills_dir, source_path,
+)
 
 
 @pytest.fixture(scope="module")

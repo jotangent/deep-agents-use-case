@@ -16,9 +16,7 @@ import shutil
 import pytest
 import yaml
 
-from doc_comparer import load_config
-from doc_comparer.config import _normalize
-from doc_comparer.config import AGENTS_DIR, CONFIG_PATH
+from doc_comparer.config import AGENTS_DIR, CONFIG_PATH, _normalize, load_config
 
 from tests.test_skills import write_skill
 

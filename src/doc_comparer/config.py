@@ -59,10 +59,11 @@ def _load_agent(folder: Path) -> dict:
     # so a subagent cannot be declared in one place and defined in another.
     dirs = list(a.get("subagents") or [])
     a["subagents"] = [_load_subagent(folder / "subagents" / d) for d in dirs]
-    # The spec name is hyphenated (`doc-analyst`), its directory is not
-    # (`doc_analyst`), and the skills loader needs the mapping. It goes on the
-    # AGENT: anything left on a subagent spec is passed straight through to
-    # create_deep_agent, which would reject an unknown key.
+    # A subagent's spec name and its directory name need not match — the
+    # directory has to be importable, the name is what the model calls — and
+    # the skills loader needs the mapping. It goes on the AGENT: anything left
+    # on a subagent spec is passed straight through to create_deep_agent, which
+    # would reject an unknown key.
     a["subagent_dirs"] = {s["name"]: d for s, d in zip(a["subagents"], dirs)}
     return a
 
@@ -70,8 +71,8 @@ def _load_agent(folder: Path) -> dict:
 def _load_subagent(folder: Path) -> dict:
     """One subagents/<dir>/ as a deepagents SubAgent spec.
 
-    `name` comes from subagent.yaml, not the directory: the directory has to be
-    importable (`doc_analyst`), the name is what the model calls (`doc-analyst`).
+    `name` comes from subagent.yaml, not the directory: a directory name has to
+    be importable, while the name is free text the model delegates by.
     """
     spec = yaml.safe_load(_read(folder / "subagent.yaml")) or {}
     spec["system_prompt"] = _read(folder / "prompt.md")
@@ -164,8 +165,8 @@ def setup_langsmith(cfg: dict) -> str:
     """Enable tracing from env vars. LangChain auto-instruments from these, so
     this is a config change, not a code change — nothing here imports langsmith.
 
-    Trace payloads carry tool outputs, i.e. DOCUMENT TEXT, to LangSmith's
-    servers. Fine for public policy PDFs; check before using private documents.
+    Trace payloads carry TOOL OUTPUTS — whatever your resource hands back — to
+    LangSmith's servers. Fine for public material; check before private data.
     """
     if not cfg.get("enabled"):
         os.environ["LANGSMITH_TRACING"] = "false"
@@ -174,5 +175,5 @@ def setup_langsmith(cfg: dict) -> str:
         os.environ["LANGSMITH_TRACING"] = "false"
         return "off (LANGSMITH_API_KEY not set)"
     os.environ["LANGSMITH_TRACING"] = "true"
-    os.environ["LANGSMITH_PROJECT"] = cfg.get("project", "doc-comparer")
+    os.environ["LANGSMITH_PROJECT"] = cfg.get("project") or "agents"
     return f"on -> project {cfg.get('project')}"

@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import pytest
 
-from doc_comparer import Corpus
 from doc_comparer.config import REPO_ROOT
+from doc_comparer.corpus import Corpus
 
 
 @pytest.fixture(scope="module")

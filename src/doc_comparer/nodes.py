@@ -64,7 +64,8 @@ def revisions(state: FlowState, role: str) -> list[dict]:
 
 # ── a deep agent as a node ─────────────────────────────────────────────────
 
-def deep_node(role: str, cfg: dict, *, corpus=None, model=None):
+def deep_node(role: str, cfg: dict, *, tools=(), subagent_tools=None,
+              model=None, header=""):
     """One deep agent as a graph node.
 
     Invoked with a fresh message list, its mounted skills and the files its
@@ -72,11 +73,15 @@ def deep_node(role: str, cfg: dict, *, corpus=None, model=None):
     cannot leak scratch work into the next one. On a revise it is also seeded
     with its own previous output — a stage with `reads: []` would otherwise be
     asked to revise a draft it cannot see.
+
+    `tools`, `subagent_tools` and `header` are passed straight to `build_agent`:
+    the caller built them, and nothing here looks inside.
     """
     a = cfg["agents"][role]
 
     def node(state: FlowState) -> dict:
-        agent = build_agent(role, cfg, corpus, model=model)
+        agent = build_agent(role, cfg, tools=tools, subagent_tools=subagent_tools,
+                            model=model, header=header)
         task, globs = a["task_prompt"], a["reads"]
         if asked := revisions(state, role):
             globs = [*globs, *a["writes"]]
