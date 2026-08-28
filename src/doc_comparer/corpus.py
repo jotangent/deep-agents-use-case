@@ -1,12 +1,14 @@
-"""The document corpus: a folder of PDFs, read-only, no model, no network,
-plus the three tools that expose it to the agent."""
+"""The document corpus: a folder of PDFs, read-only. No model, no network.
+
+The app half of the pattern, and the resource an agent's tools close over. It
+exposes no tools of its own — each agent wraps these methods itself, with
+docstrings written for its own job, in its own tools.py.
+"""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-
-from langchain_core.tools import tool
 
 
 class Corpus:
@@ -120,34 +122,3 @@ class Corpus:
                     "before concluding the document does not address it.")
         return "\n".join(hits)
 
-
-def make_doc_tools(corpus: Corpus) -> list:
-    """Wrap Corpus as LangChain tools. Errors come back as text, not exceptions,
-    so the model can read the message and correct itself rather than die."""
-    def guard(fn, *a):
-        try:
-            return fn(*a)
-        except Exception as e:  # noqa: BLE001
-            return f"ERROR: {e}"
-
-    @tool
-    def list_documents() -> str:
-        """List the documents in the corpus with their page counts.
-        Call this first — it gives you the exact names the other tools expect."""
-        return guard(corpus.listing)
-
-    @tool
-    def read_document(name: str, start_page: int = 1, end_page: int = 0) -> str:
-        """Read a document's text, page by page, with page markers so you can
-        cite `<name> p.14`. end_page=0 reads to the end (capped). For a long
-        document, search_documents first and read only the pages you need."""
-        return guard(corpus.read, name, start_page, end_page)
-
-    @tool
-    def search_documents(query: str, name: str = "") -> str:
-        """Regex-search the corpus. Returns `<doc> p.<n>: <line>` — exactly the
-        citation format the report needs. Leave `name` empty to search every
-        document, or set it to search one."""
-        return guard(corpus.search, query, name)
-
-    return [list_documents, read_document, search_documents]

@@ -16,12 +16,12 @@ from .graph import (
     run_flow, select, stage_names, stream,
 )
 from .config import load_config, setup_langsmith
-from .corpus import Corpus, make_doc_tools
+from .corpus import Corpus
 from .renderer import Renderer
 from .skills import mount, skill_files, source_path
 
 __all__ = [
-    "load_config", "Corpus", "make_doc_tools", "Renderer",
+    "load_config", "Corpus", "Renderer",
     "mount", "source_path",
     "AGENTS", "build_agent", "skill_files", "run", "stream", "setup_langsmith",
     "FlowState", "file_merge", "select",

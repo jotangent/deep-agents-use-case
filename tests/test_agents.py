@@ -30,9 +30,9 @@ def cfg() -> dict:
 
 @pytest.fixture(scope="module")
 def corpus() -> Corpus:
-    folder = REPO_ROOT / "docs"
+    folder = REPO_ROOT / "sample_docs"
     if not list(folder.glob("*.pdf")):
-        pytest.skip("no PDFs in docs/ — drop a few there to run the corpus tests")
+        pytest.skip("no PDFs in sample_docs/ — drop a few there to run the corpus tests")
     return Corpus(folder, {"max_read_pages": 3, "max_results": 5})
 
 

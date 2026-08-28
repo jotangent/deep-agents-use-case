@@ -9,7 +9,6 @@ from __future__ import annotations
 from .agents.comparer import tools as comparer_tools
 from .agents.comparer.subagents.doc_analyst import tools as doc_analyst_tools
 from .agents.writer import tools as writer_tools
-from .corpus import make_doc_tools
 from .model import make_model
 from .skills import source_path
 
@@ -62,7 +61,7 @@ def build_agent(role, cfg, corpus, *, model=None):
     # a subgraph.
     return create_deep_agent(
         model=model or make_model(a["model"]),
-        tools=[*make_doc_tools(corpus), *spec["tools"](corpus)],
+        tools=spec["tools"](corpus),
         system_prompt=header + a["system_prompt"],
         subagents=subagents,
         skills=[source_path(role)] if a.get("skills") else None,

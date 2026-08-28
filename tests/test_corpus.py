@@ -3,8 +3,8 @@
     pytest -q tests/test_corpus.py
 
 Covers PDF extraction, page citations — the thing the whole project rests on,
-because a policy claim without a page number is unusable — and the tools that
-expose the corpus to an agent.
+because a policy claim without a page number is unusable. The tools that wrap
+it belong to the agents that own them, and are tested in test_agents.py.
 
 Cannot cover: whether an endpoint responds, or whether a real model produces a
 good comparison. Those need your workspace.
@@ -14,15 +14,15 @@ from __future__ import annotations
 
 import pytest
 
-from doc_comparer import Corpus, make_doc_tools
+from doc_comparer import Corpus
 from doc_comparer.config import REPO_ROOT
 
 
 @pytest.fixture(scope="module")
 def corpus() -> Corpus:
-    folder = REPO_ROOT / "docs"
+    folder = REPO_ROOT / "sample_docs"
     if not list(folder.glob("*.pdf")):
-        pytest.skip("no PDFs in docs/ — drop a few there to run the corpus tests")
+        pytest.skip("no PDFs in sample_docs/ — drop a few there to run the corpus tests")
     return Corpus(folder, {"max_read_pages": 3, "max_results": 5})
 
 
@@ -91,9 +91,3 @@ def test_empty_folder_is_reported_not_crashed(tmp_path):
     with pytest.raises(ValueError, match="No PDFs in"):
         Corpus(tmp_path, {})
 
-
-def test_tools_return_errors_as_text_not_exceptions(corpus):
-    tools = {t.name: t for t in make_doc_tools(corpus)}
-    assert set(tools) == {"list_documents", "read_document", "search_documents"}
-    assert tools["read_document"].invoke({"name": "nope"}).startswith("ERROR:")
-    assert tools["search_documents"].invoke({"query": "(unclosed"}).startswith("ERROR:")
