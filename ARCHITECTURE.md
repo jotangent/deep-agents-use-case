@@ -55,6 +55,7 @@ records the folder and the page counts, and nothing else.
 ```
 src/doc_comparer/
   __init__.py  a docstring. No re-exports — see below
+  config.yaml  what the app does — docs, run, review, question
   ── framework ─────────────────────────────────────────────────
   config.py    paths, config.yaml + every agent dir -> one dict, tracing
   model.py     databricks | azure_openai -> a chat model

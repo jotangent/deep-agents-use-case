@@ -24,7 +24,10 @@ from dotenv import load_dotenv
 
 PACKAGE_DIR = Path(__file__).resolve().parent          # src/doc_comparer
 REPO_ROOT = PACKAGE_DIR.parent.parent                  # repo/
-CONFIG_PATH = REPO_ROOT / "config.yaml"
+# config.yaml ships INSIDE the package — it says what the app is, so an
+# installed copy has to carry it. The .env belongs to the deployment, not the
+# package, and stays at the repo root, as does the report the run writes there.
+CONFIG_PATH = PACKAGE_DIR / "config.yaml"
 ENV_PATH = REPO_ROOT / ".env"
 AGENTS_DIR = PACKAGE_DIR / "agents"
 

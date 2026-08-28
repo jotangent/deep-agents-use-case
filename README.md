@@ -17,11 +17,12 @@ beside it. The one module that names a stage is `graph.py`, which wires the
 graph by hand, so the shape of the run is readable in one place.
 
 ```
-config.yaml                model, docs, run, review, langsmith, question   TUNE FREELY
+.env                       provider, credentials, default model, LangSmith  DEPLOYMENT
 app.py                     Streamlit front end — the only one              START HERE
 draw.py                    draw the flow from the config — .mmd, .png, .svg
 src/doc_comparer/
   __init__.py              a docstring. Nothing is re-exported
+  config.yaml              model, docs, run, review, langsmith, question   TUNE FREELY
   ── the framework — copy these five, they name no domain ─────────────────
   config.py                paths, config.yaml + every agent dir → one dict, tracing
   model.py                 databricks | azure_openai → a chat model
@@ -79,8 +80,9 @@ review_report    human gate — the report is only written to disk past this one
 
 The two `review_*` nodes are the human gates. Each one pauses the run and shows
 you what the stage just wrote; you approve it, edit the files and approve, or
-send it back with comments and the same stage runs again. They are `enabled` in
-`config.yaml` under `review:`, and only the Streamlit app honours them — see
+send it back with comments and the same stage runs again. They are `enabled`
+under `review:` in `src/doc_comparer/config.yaml` — the config lives inside the
+package, not at the repo root — and only the Streamlit app honours them — see
 [Reviewing as it goes](#reviewing-as-it-goes).
 
 `python draw.py --png` draws the same thing as a picture (`flow.png`, at the
