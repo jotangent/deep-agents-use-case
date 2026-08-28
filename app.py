@@ -31,6 +31,7 @@ did while the writer is running.
 
 from __future__ import annotations
 
+import os
 import tempfile
 import time
 import uuid
@@ -44,6 +45,7 @@ from doc_comparer.corpus import Corpus
 from doc_comparer.graph import (
     STAGES, build_flow, pending_review, run_flow, stage_names, stream,
 )
+from doc_comparer.model import provider
 from doc_comparer.renderer import MARKS, Renderer
 
 REPORT_NAME = "/COMPARISON.md"
@@ -343,16 +345,22 @@ st.caption(
 # -- sidebar: what this run will use ----------------------------------------
 
 with st.sidebar:
+    # The provider and its default model come from the environment, not from
+    # the config — so this reads the same place model.py will when it builds.
     st.subheader("Model")
-    provider = cfg["model"]["provider"]
-    st.write(f"**Provider** `{provider}`")
-    if provider == "azure_openai":
-        az = cfg["model"]["azure_openai"]
-        st.write(f"**Deployment** `{az['deployment']}`")
-        st.write(f"**API version** `{az.get('api_version')}`")
+    active = provider()
+    st.write(f"**Provider** `{active}`")
+    if active == "azure_openai":
+        st.write(f"**Deployment** `{os.environ.get('AZURE_OPENAI_DEPLOYMENT', '—')}`")
+        st.write(f"**API version** `{os.environ.get('AZURE_OPENAI_API_VERSION', '2024-10-21')}`")
     else:
-        st.write(f"**Endpoint** `{cfg['model']['databricks']['endpoint']}`")
-    st.caption("Change these in `.env`, not here — see config.yaml.")
+        st.write(f"**Endpoint** `{os.environ.get('DATABRICKS_ENDPOINT', '—')}`")
+    # An agent that names its own model for this provider overrides that default.
+    for role in STAGES:
+        if name := (cfg["agents"][role]["model"] or {}).get(active):
+            st.write(f"**{role}** `{name}`")
+    st.caption("Change these in `.env` — the per-agent ones in that agent's "
+               "`agent.yaml`.")
 
     st.subheader("Run")
     show_thinking = st.toggle(
@@ -365,7 +373,7 @@ with st.sidebar:
     )
 
     st.subheader("Tracing")
-    st.write(setup_langsmith(cfg["langsmith"]))
+    st.write(setup_langsmith())
 
     # The stage list comes from graph.py, the rest from the config, so a skill
     # or a subagent added under agents/ appears here unchanged.

@@ -3,9 +3,14 @@
 config.yaml plus one directory per agent go in; one dict comes out, and callers
 see only that shape:
 
-    cfg["model"] ["docs"] ["run"] ["review"] ["langsmith"] ["question"]
+    cfg["docs"] ["run"] ["review"] ["question"]
     cfg["agents"][role]["system_prompt"] ["task_prompt"] ["reads"] ["writes"]
                        ["skills"] ["model"] ["subagents"] ["subagent_dirs"] ["report"]
+
+`cfg["agents"][role]["model"]` is a provider name -> model name map, possibly
+empty. Which provider is active, and the model name to use when that map does
+not name one, are deployment settings read from the environment by model.py —
+they are not in the YAML at all.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
+
+from .model import _PROVIDERS, provider
 
 # ── where things are on disk ───────────────────────────────────────────────
 # Resolved from this file's own location. These are the constants that break
@@ -100,9 +107,17 @@ def _normalize(cfg: dict, agents_dir: str | Path = AGENTS_DIR) -> dict:
         a.setdefault("subagents", [])
         a.setdefault("skills", [])
         dirs = a.setdefault("subagent_dirs", {})
-        # Per-agent model overrides fall back to the top-level model block, so
-        # an agent only names the keys it wants to change.
-        a["model"] = {**cfg["model"], **(a.get("model") or {})}
+        # An optional model name PER PROVIDER, because flipping MODEL_PROVIDER
+        # alone has to keep the app running and a name for one provider means
+        # nothing to the other. Whatever it does not name falls back to the
+        # environment's default. A typo in a provider key would otherwise be a
+        # silent fallback, so it is rejected here, naming the agent.
+        a.setdefault("model", {})
+        unknown = [k for k in a["model"] if k not in _PROVIDERS]
+        if unknown:
+            raise ValueError(f"agents.{role}.model names unknown providers: "
+                             f"{', '.join(sorted(unknown))} — expected "
+                             f"{', '.join(_PROVIDERS)}")
         # Subagents belong to the agent that spawns them — no shared pool.
         for i, sub in enumerate(a["subagents"]):
             missing = [k for k in ("name", "description", "system_prompt")
@@ -129,13 +144,16 @@ def load_config(path: str | Path = CONFIG_PATH, *,
                 agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Load config.yaml and every agent directory into one merged dict.
 
-    Values are literal — no variable substitution. Credentials never appear
-    in the YAML:
-    model.py and the LangChain SDKs read them from the environment, and .env is
-    loaded here so they are there when they do. `agents_dir` is injectable, and
-    since skills resolve inside it, that relocates the whole lot.
+    Values are literal — no variable substitution. Nothing about the deployment
+    appears in the YAML: which provider, its credentials and its default model
+    name are read from the environment by model.py and the LangChain SDKs, and
+    .env is loaded here so they are there when they do. `agents_dir` is
+    injectable, and since skills resolve inside it, that relocates the whole lot.
     """
     load_dotenv(ENV_PATH, override=False)
+    # Once, here: a bad MODEL_PROVIDER must fail before anything is built, not
+    # at the first model call minutes into a run.
+    provider()
 
     cfg: dict = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
@@ -145,16 +163,11 @@ def load_config(path: str | Path = CONFIG_PATH, *,
                      for d in sorted(root.iterdir() if root.is_dir() else [])
                      if (d / "agent.yaml").is_file()}
 
-    for key in ("model", "question"):
-        if not cfg.get(key):
-            raise ValueError(f"config.yaml is missing required key: {key}")
+    # The one key with nothing sensible to default to: a run needs an ask.
+    if not cfg.get("question"):
+        raise ValueError("config.yaml is missing required key: question")
     if not cfg["agents"]:
         raise ValueError(f"no agents found in {root} — each needs an agent.yaml")
-    provider = cfg["model"].get("provider")
-    if provider not in ("databricks", "azure_openai"):
-        raise ValueError(f"model.provider must be 'databricks' or 'azure_openai', got {provider!r}")
-    ls = cfg.setdefault("langsmith", {})
-    ls["enabled"] = str(ls.get("enabled", False)).lower() in ("1", "true", "yes", "on")
     # Absent means off, so a config written before the gates existed still loads
     # and still runs straight through.
     rv = cfg.setdefault("review", {})
@@ -165,19 +178,23 @@ def load_config(path: str | Path = CONFIG_PATH, *,
 
 # ── tracing ────────────────────────────────────────────────────────────────
 
-def setup_langsmith(cfg: dict) -> str:
-    """Enable tracing from env vars. LangChain auto-instruments from these, so
-    this is a config change, not a code change — nothing here imports langsmith.
+def setup_langsmith() -> str:
+    """Enable tracing from env vars — LANGSMITH_ENABLED, LANGSMITH_API_KEY and
+    LANGSMITH_PROJECT, all set in .env. LangChain auto-instruments from these,
+    so this is a deployment change, not a code change — nothing here imports
+    langsmith.
 
     Trace payloads carry TOOL OUTPUTS — whatever your resource hands back — to
     LangSmith's servers. Fine for public material; check before private data.
     """
-    if not cfg.get("enabled"):
+    enabled = os.environ.get("LANGSMITH_ENABLED", "").strip().lower()
+    if enabled not in ("1", "true", "yes", "on"):
         os.environ["LANGSMITH_TRACING"] = "false"
-        return "off (disabled in config)"
+        return "off (LANGSMITH_ENABLED not set)"
     if not os.environ.get("LANGSMITH_API_KEY"):
         os.environ["LANGSMITH_TRACING"] = "false"
         return "off (LANGSMITH_API_KEY not set)"
+    project = os.environ.get("LANGSMITH_PROJECT") or "agents"
     os.environ["LANGSMITH_TRACING"] = "true"
-    os.environ["LANGSMITH_PROJECT"] = cfg.get("project") or "agents"
-    return f"on -> project {cfg.get('project')}"
+    os.environ["LANGSMITH_PROJECT"] = project
+    return f"on -> project {project}"

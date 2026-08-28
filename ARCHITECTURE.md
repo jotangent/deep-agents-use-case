@@ -82,15 +82,25 @@ Keeping that shape fixed is what lets `graph.py`, `draw.py` and `app.py` stay
 indifferent to how many files it took to build:
 
 ```
-cfg["model"] ["docs"] ["run"] ["review"] ["langsmith"] ["question"]
+cfg["docs"] ["run"] ["review"] ["question"]
 cfg["agents"][role]["system_prompt"] ["task_prompt"] ["reads"] ["writes"]
                    ["skills"] ["model"] ["subagents"] ["subagent_dirs"] ["report"]
 ```
 
-Values are **literal** — no variable substitution. Credentials were never in the
-YAML anyway: `model.py` and the LangChain SDKs read `DATABRICKS_TOKEN`,
-`AZURE_OPENAI_API_KEY` and `LANGSMITH_API_KEY` from the environment themselves,
-and `.env` is loaded at load time so they are there when they do.
+`cfg["agents"][role]["model"]` is a provider name → model name map, usually
+empty.
+
+Values are **literal** — no variable substitution. **Nothing about the
+deployment is in the YAML at all:** which provider, its credentials, its default
+model and tracing are read from the environment — `MODEL_PROVIDER`,
+`DATABRICKS_*`, `AZURE_OPENAI_*`, `LANGSMITH_*` — by `model.py` and the
+LangChain SDKs, and `.env` is loaded at load time so they are there when they
+do. `config.yaml` holds four keys and says only what the app *does*; `.env` at
+the repo root holds what a deployer changes. `setup_langsmith()` takes no
+arguments for the same reason.
+
+`load_config` calls `provider()` once, so a typo in `MODEL_PROVIDER` raises
+there rather than at the first model call.
 
 Validation happens here, at load time, because a typo would otherwise surface
 minutes into a paid run: a missing prompt, a subagent missing a required key, a
@@ -100,9 +110,17 @@ relocates the whole lot for a test.
 
 ### `model.py`
 
-One function, two branches. No `temperature` or `max_tokens`: reasoning models
-reject an explicit temperature on both providers, and an endpoint or deployment
-name does not reveal which kind you have, so both stay at the model's defaults.
+`provider()` reads `MODEL_PROVIDER` (defaulting to `databricks`, because `.env`
+is gitignored and a fresh clone has none) and `make_model(overrides)` builds for
+it — two branches. `overrides` is one agent's `model:` map, provider name →
+model name; whatever it does not name falls back to `DATABRICKS_ENDPOINT` /
+`AZURE_OPENAI_DEPLOYMENT`. A name **per provider**, not a bare string, because
+`databricks-claude-sonnet-4-5` means nothing to Azure and flipping
+`MODEL_PROVIDER` alone has to keep the app running.
+
+No `temperature` or `max_tokens`: reasoning models reject an explicit
+temperature on both providers, and an endpoint or deployment name does not
+reveal which kind you have, so both stay at the model's defaults.
 
 deepagents has no native `"databricks:"` provider string
 ([#2262](https://github.com/langchain-ai/deepagents/issues/2262)), so both
@@ -297,7 +315,7 @@ thing faked is the model's replies, and at the gates, the human.
 
 ```
 tests/helpers.py       Scripted / Capturing / Binding models, corpora
-tests/test_config.py   the merged shape, validation, the Azure rules
+tests/test_config.py   the merged shape, validation, tracing, the Azure rules
 tests/test_corpus.py   extraction, page-accurate citations, truncation
 tests/test_skills.py   per-owner lookup, the mount, config-time validation
 tests/test_agents.py   what each agent is built with, its skills, its tools

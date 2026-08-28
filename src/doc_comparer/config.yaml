@@ -1,35 +1,14 @@
 # =============================================================================
-# Document Comparer — global configuration
+# Document Comparer — what the app DOES
 # =============================================================================
-# Everything that is not an agent. What each agent is lives beside its prompts,
-# in src/doc_comparer/agents/<name>/agent.yaml.
+# Exactly four keys: docs, run, review, question. Nothing about the deployment
+# is here — which model service to call, its credentials, its default model and
+# tracing all come from .env at the repo root (see .env.example), and a
+# per-agent model name lives in that agent's agent.yaml. What each agent IS
+# lives beside its prompts, in src/doc_comparer/agents/<name>/agent.yaml.
+#
+# Values are literal: there is no ${VAR} substitution anywhere in this file.
 # =============================================================================
-
-# --- Model -------------------------------------------------------------------
-# provider: databricks | azure_openai
-model:
-  provider: databricks
-  # No temperature or max_tokens: left at each model's defaults. Reasoning
-  # models reject an explicit temperature, and the endpoint name does not say
-  # which you have. Pin them in src/doc_comparer/model.py if you ever need to.
-
-  # Used when provider is `databricks`.
-  # Auth: DATABRICKS_HOST + DATABRICKS_TOKEN, or ambient inside a notebook.
-  databricks:
-    endpoint: databricks-claude-sonnet-4-5
-
-  # Used when provider is `azure_openai`.
-  # Auth: AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT
-  azure_openai:
-    deployment: gpt-4o
-    api_version: "2024-10-21"
-    # Optional. Names the model behind the deployment, which Azure otherwise
-    # never reveals — deployment names are arbitrary. Used when it starts with
-    # a known family (gpt-5, o1, o3, o4); set it explicitly for a deployment
-    # named something like `prod-v2`. Lets langchain apply model-specific
-    # request rules, and labels the model correctly in LangSmith traces.
-    # Left empty here: model.py falls back to $AZURE_OPENAI_MODEL.
-    model: ""
 
 # --- Documents ---------------------------------------------------------------
 # The folder itself is chosen in the app; these are the limits.
@@ -60,11 +39,6 @@ review:
 
     Address every point. Where you disagree, write that in the file rather than
     ignoring it.
-
-# --- LangSmith (off until you have it) ---------------------------------------
-langsmith:
-  enabled: false
-  project: doc-comparer
 
 # =============================================================================
 # The run's ask, shown to every stage under "## This run".

@@ -23,7 +23,11 @@ from doc_comparer.skills import (
 
 @pytest.fixture(scope="module")
 def cfg() -> dict:
-    return load_config()
+    """Loaded with a known provider — nothing here depends on which, but
+    load_config validates MODEL_PROVIDER and the developer's .env sets it."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("MODEL_PROVIDER", "databricks")
+        yield load_config()
 
 
 def write_skill(folder: Path, name: str, description: str = "does a thing",
@@ -119,7 +123,7 @@ def test_shipped_config_only_names_skills_that_exist(cfg):
 
 def test_unknown_skill_on_an_agent_is_rejected_at_load():
     with pytest.raises(ValueError, match=r"agents\.comparer: unknown skill"):
-        _normalize({"model": {"provider": "databricks"}, "question": "q",
+        _normalize({"question": "q",
                     "agents": {"comparer": {"system_prompt": "s", "task_prompt": "t",
                                             "skills": ["nope"]}}})
 
@@ -127,7 +131,7 @@ def test_unknown_skill_on_an_agent_is_rejected_at_load():
 def test_unknown_skill_on_a_subagent_is_rejected_at_load():
     with pytest.raises(ValueError,
                        match=r"agents\.comparer\.subagents\.helper: unknown skill"):
-        _normalize({"model": {"provider": "databricks"}, "question": "q",
+        _normalize({"question": "q",
                     "agents": {"comparer": {
                         "system_prompt": "s", "task_prompt": "t",
                         "subagents": [{"name": "helper", "description": "d",
@@ -135,7 +139,7 @@ def test_unknown_skill_on_a_subagent_is_rejected_at_load():
 
 
 def test_skills_default_to_empty():
-    cfg = _normalize({"model": {"provider": "databricks"}, "question": "q",
+    cfg = _normalize({"question": "q",
                       "agents": {"comparer": {
                           "system_prompt": "s", "task_prompt": "t",
                           "subagents": [{"name": "helper", "description": "d",

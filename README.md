@@ -22,7 +22,7 @@ app.py                     Streamlit front end — the only one              STA
 draw.py                    draw the flow from the config — .mmd, .png, .svg
 src/doc_comparer/
   __init__.py              a docstring. Nothing is re-exported
-  config.yaml              model, docs, run, review, langsmith, question   TUNE FREELY
+  config.yaml              docs, run, review, question — what it DOES   TUNE FREELY
   ── the framework — copy these five, they name no domain ─────────────────
   config.py                paths, config.yaml + every agent dir → one dict, tracing
   model.py                 databricks | azure_openai → a chat model
@@ -106,10 +106,22 @@ picks up after `compare` without re-reading a single PDF.
 ## Setup
 
 ```bash
+cp .env.example .env        # set MODEL_PROVIDER and that provider's credentials
 pip install -e .            # or: uv pip install -e .
-cp .env.example .env        # then fill in your provider credentials
 streamlit run app.py
 ```
+
+**Where each kind of setting lives.** The repo root now holds only what a
+*deployer* changes; the package holds what the app *is*:
+
+| File | What it holds |
+|---|---|
+| `.env` | Which provider, its credentials, its default model, and LangSmith. |
+| `src/doc_comparer/agents/<name>/agent.yaml` | An optional per-agent model name, per provider. |
+| `src/doc_comparer/config.yaml` | `docs`, `run`, `review`, `question`. Nothing else. |
+
+So switching from Databricks to Azure OpenAI is one line of `.env`
+(`MODEL_PROVIDER=`) plus that provider's credentials, and no YAML at all.
 
 The editable install is not optional: the package lives under `src/`, so
 `app.py` and `pytest` only find `doc_comparer` once it is installed. It also
@@ -132,23 +144,20 @@ COMPARISON.md appears underneath, rendered inline with a download button.
 nothing needs exporting. Anything already exported in your shell wins over the
 value in `.env`.
 
-`.env` holds credentials only. Which provider, which endpoint and which
-deployment are `config.yaml`'s business — there is no `${VAR}` substitution, so
-a value in the YAML is the value that is used. For Azure OpenAI:
-
-```yaml
-# config.yaml
-model:
-  provider: azure_openai
-  azure_openai:
-    deployment: <your deployment name, not the model name>
-```
+No YAML file reads the environment: there is no `${VAR}` substitution anywhere,
+and no credential, provider name or endpoint appears in `config.yaml`.
+`model.py` and the LangChain SDKs read the environment themselves. For Azure
+OpenAI, `.env` is the whole of it:
 
 ```bash
 # .env
+MODEL_PROVIDER=azure_openai
 AZURE_OPENAI_API_KEY=...
-AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com
+AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=<your deployment name, not the model name>
 ```
+
+A bad `MODEL_PROVIDER` fails at `load_config()`, before a single agent is built.
 
 In the app, documents arrive one of two ways: **Upload** (works anywhere,
 including a hosted deployment, where there is no user filesystem to point at)
@@ -347,13 +356,10 @@ auto-instrument from environment variables.
 
 ```bash
 pip install langsmith
-# in .env:
+# in .env — all three, nothing in the YAML:
+LANGSMITH_ENABLED=true
 LANGSMITH_API_KEY=ls__...
-```
-```yaml
-# in config.yaml:
-langsmith:
-  enabled: true
+LANGSMITH_PROJECT=doc-comparer
 ```
 
 Subagent runs nest automatically under the parent trace. Enabled without a key
@@ -394,19 +400,24 @@ stage names only the keys it wants to change.
 
 ### 3. Databricks or Azure OpenAI
 
-One key:
+One line of `.env`:
 
-```yaml
-model:
-  provider: databricks        # or: azure_openai
+```bash
+MODEL_PROVIDER=databricks        # or: azure_openai
 ```
 
-Both branches are already configured.
+Both branches are already configured, and everything either one needs is in the
+same file:
 
-| Provider | Env vars (`.env`) | Config key (`config.yaml`) |
+| Provider | Credentials (`.env`) | Default model (`.env`) |
 |---|---|---|
-| `databricks` | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` | `model.databricks.endpoint` |
-| `azure_openai` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT` | `model.azure_openai.deployment` |
+| `databricks` | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` | `DATABRICKS_ENDPOINT` |
+| `azure_openai` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT` | `AZURE_OPENAI_DEPLOYMENT` |
+
+`AZURE_OPENAI_MODEL` is the one optional extra: Azure only ever tells the client
+the deployment name, which is arbitrary, so set it for a deployment named
+something opaque like `prod-v2`. A self-describing name (`gpt-5`, `o4-mini`) is
+recognised on its own and needs nothing.
 
 Inside a Databricks notebook auth is ambient — no env vars needed.
 
@@ -524,7 +535,7 @@ Pinned against deepagents 0.7.8 / langchain 1.3.17 / langgraph 1.2.11.
   `build_agent` checks the subagent's tool list for emptiness before setting the
   key, rather than passing `tools=[]` through.
 - **`recursion_limit` defaults to 25**, far too low here. Set to 200 in
-  `config.yaml`.
+  `src/doc_comparer/config.yaml`.
 - **Skills are read back out of the backend.** `create_deep_agent(skills=[...])`
   takes *source paths*, not content, and `SkillsMiddleware` re-parses each
   `SKILL.md`'s frontmatter from the backend to build the prompt list. With the
