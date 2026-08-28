@@ -1,6 +1,6 @@
-"""Graph tests. No model, no Databricks, no Azure, no network.
+"""Flow tests. No model, no Databricks, no Azure, no network.
 
-    pytest -q tests/test_graph.py
+    pytest -q tests/test_flow.py
 
 Two halves. First the straight-through flow with the gates off: the reducer that
 merges the scratchpad across stages, the reads/writes contract between them, and
@@ -52,7 +52,7 @@ def cfg() -> dict:
     These tests are about the straight-through flow — the contract between two
     stages, and resuming a failed one. With the gates enabled every run here
     would stop at the first `interrupt()` waiting for a human. What the gates
-    themselves do is tests/test_review.py.
+    themselves do is the second half of this file.
     """
     cfg = load_config()
     cfg["review"]["enabled"] = False
@@ -70,12 +70,9 @@ def gated_cfg() -> dict:
 
 # ── the reducer ────────────────────────────────────────────────────────────
 
-def test_file_merge_merges_disjoint_writes():
-    left = {"/a.md": f("a")}
-    assert file_merge(left, {"/b.md": f("b")}) == {"/a.md": f("a"), "/b.md": f("b")}
-
-
-def test_file_merge_overwrites_the_same_path():
+def test_file_merge_adds_new_paths_and_overwrites_the_same_one():
+    assert file_merge({"/a.md": f("a")}, {"/b.md": f("b")}) == \
+        {"/a.md": f("a"), "/b.md": f("b")}
     assert file_merge({"/a.md": f("old")}, {"/a.md": f("new")}) == {"/a.md": f("new")}
 
 
@@ -349,26 +346,25 @@ def test_the_gate_pauses_after_the_comparer(corpus, gated_cfg):
         {"configurable": {"thread_id": "r-pause"}}).values["files"]
 
 
-def test_the_payload_shows_what_the_stage_wrote(corpus, gated_cfg):
+def test_the_payload_is_the_stages_writes_and_the_next_stages_reads(corpus, gated_cfg):
+    """Both halves are derived from the config rather than written down: the
+    human sees everything the stage wrote, and may edit the subset the next
+    stage will actually read — editing anything else is a change with no
+    effect."""
     flow = build_flow(gated_cfg, corpus, models=scripted())
     payload = start(flow, "r-shows")
 
-    assert set(payload["files"]) == {"/survey.md", "/questions.md",
-                                     "/notes/alpha.md", "/handoff.md"}
+    contracted = {"/survey.md", "/questions.md", "/notes/alpha.md", "/handoff.md"}
+    assert set(payload["files"]) == contracted
     assert payload["files"]["/questions.md"] == "Q1?"
     # the comparer's uncontracted scratch file is not the stage's output, so it
     # never crossed the boundary and is not the human's to review
     assert "/scratch.md" not in payload["files"]
 
-
-def test_editable_is_exactly_what_the_next_stage_reads(corpus, gated_cfg):
-    """Derived from the config, not written down: editing a file the writer will
-    not read would be a change with no effect."""
-    flow = build_flow(gated_cfg, corpus, models=scripted())
-    payload = start(flow, "r-editable")
-
-    writer_reads = {"/survey.md", "/questions.md", "/notes/alpha.md", "/handoff.md"}
-    assert set(payload["editable"]) == writer_reads
+    # the editable subset is the writer's `reads` globs applied to what is on
+    # show — derived from the config, so it cannot drift from what runs
+    assert set(payload["editable"]) == set(
+        select(payload["files"], gated_cfg["agents"]["writer"]["reads"]))
     assert payload["editable"] == sorted(payload["editable"])
 
 
@@ -437,14 +433,8 @@ def test_an_edit_reaches_the_writer(corpus, gated_cfg):
     state = flow.get_state({"configurable": {"thread_id": "r-edit"}}).values
     assert state["files"]["/questions.md"]["content"] == "Q1? Rewritten by a human."
 
-
-def test_an_edit_does_not_count_as_a_revision(corpus, gated_cfg):
-    """Approving with edits continues; only `revise` loops."""
-    flow = build_flow(gated_cfg, corpus, models=scripted())
-    start(flow, "r-edit-route")
-    resume(flow, "r-edit-route", {"action": "approve", "files": {"/survey.md": "edited"}})
-
-    assert pending_review(flow, "r-edit-route")["stage"] == "writer"
+    # and approving with edits continues — only `revise` loops back
+    assert pending_review(flow, "r-edit")["stage"] == "writer"
 
 
 # ── revise ─────────────────────────────────────────────────────────────────

@@ -92,8 +92,15 @@ def test_each_agent_gets_its_own_private_tools_and_not_the_others(one_page, cfg)
     comparer = tools_of(agent("comparer", cfg, one_page, model))
     writer = tools_of(agent("writer", cfg, one_page, model))
 
-    assert "document_outline" in comparer and "verify_quote" not in comparer
-    assert "verify_quote" in writer and "document_outline" not in writer
+    assert set(comparer) >= {"list_documents", "read_document",
+                             "search_documents", "document_outline"}
+    assert set(writer) >= {"read_document", "search_documents", "verify_quote"}
+
+    assert "verify_quote" not in comparer
+    assert "document_outline" not in writer
+    # deliberate: the writer's corpus is already in its prompt header, and not
+    # having the tool is one fewer way for it to re-survey instead of writing
+    assert "list_documents" not in writer
 
 
 def test_the_subagent_inherits_the_parents_tools(one_page, cfg):
@@ -278,6 +285,18 @@ def test_verify_quote_returns_errors_as_text(quotable):
     verify = tool(quotable, "writer", "verify_quote")
     assert verify.invoke({"name": "nope", "page": 1, "text": "x"}).startswith("ERROR:")
     assert verify.invoke({"name": "alpha", "page": 9, "text": "x"}).startswith("ERROR:")
+
+
+# -- the corpus wrappers --
+
+def test_corpus_tools_return_errors_as_text_not_exceptions(quotable):
+    """_guard is why a bad document name is a message the model can act on
+    rather than an exception that kills the run."""
+    for role in ("comparer", "writer"):
+        assert tool(quotable, role, "read_document").invoke(
+            {"name": "nope"}).startswith("ERROR:")
+        assert tool(quotable, role, "search_documents").invoke(
+            {"query": "(unclosed"}).startswith("ERROR:")
 
 
 # -- document_outline --

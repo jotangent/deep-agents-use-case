@@ -62,7 +62,7 @@ def _load_agent(folder: Path) -> dict:
     # A subagent's spec name and its directory name need not match — the
     # directory has to be importable, the name is what the model calls — and
     # the skills loader needs the mapping. It goes on the AGENT: anything left
-    # on a subagent spec is passed straight through to create_deep_agent, which
+    # on a subagent spec is passed straight through to the agent builder, which
     # would reject an unknown key.
     a["subagent_dirs"] = {s["name"]: d for s, d in zip(a["subagents"], dirs)}
     return a

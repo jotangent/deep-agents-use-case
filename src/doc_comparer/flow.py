@@ -67,7 +67,7 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
                               +-- revise ---+              +-- revise -+
 
     The checkpointer goes on the parent ONLY — each agent inherits it as a
-    subgraph, and passing one to create_deep_agent too would open a second
+    subgraph, and passing one to `build_agent` too would open a second
     namespace. `models` maps a role to a model instance so tests need no
     provider. The gates are always wired; `review.enabled` decides whether they
     pause, so a disabled run is the linear graph with two no-ops in it.
