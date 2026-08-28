@@ -23,8 +23,8 @@ graph reaches every agent through `agents/registry.py` instead.
 
 from __future__ import annotations
 
+from .agent import AGENTS, build_agent
 from .agents import skill_files
-from .agents.registry import AGENTS
 from .graph import (
     GATES, STAGES, FlowState, build_flow, file_merge, pending_review, run,
     run_flow, select, stage_names, stream,
@@ -37,7 +37,7 @@ from .skills import Skill, load_library, mount, resolve
 __all__ = [
     "load_config", "Corpus", "make_doc_tools", "Renderer",
     "Skill", "load_library", "mount", "resolve",
-    "AGENTS", "skill_files", "run", "stream", "setup_langsmith",
+    "AGENTS", "build_agent", "skill_files", "run", "stream", "setup_langsmith",
     "FlowState", "file_merge", "select",
     "GATES", "STAGES", "build_flow", "pending_review", "run_flow", "stage_names",
 ]

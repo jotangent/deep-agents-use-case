@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from doc_comparer import AGENTS, Corpus, Renderer, load_config, load_library, run, skill_files
+from doc_comparer import Corpus, Renderer, load_config, build_agent, load_library, run, skill_files
 from doc_comparer.config import REPO_ROOT
 
 from tests.helpers import Capturing, Scripted, blank_corpus, call
@@ -45,7 +45,7 @@ def one_page_corpus(tmp_path_factory) -> Corpus:
 
 
 def build(cfg, corpus, **kw):
-    return AGENTS["comparer"](cfg, corpus, **kw)
+    return build_agent("comparer", cfg, corpus, **kw)
 
 
 # ── what it is built with ──────────────────────────────────────────────────
@@ -137,7 +137,7 @@ def test_a_subagents_skills_are_not_the_parents(one_page_corpus, cfg, library):
         AIMessage(content="comparer done"),
     ])
     model.prompts = []
-    agent = build(cfg, one_page_corpus, model=model, library=library)
+    agent = build(cfg, one_page_corpus, model=model)
     run(agent, "go", {"recursion_limit": 20}, Renderer({"show_thinking": False}),
         files=skill_files(cfg, "comparer", library))
 

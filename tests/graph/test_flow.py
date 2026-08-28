@@ -17,7 +17,7 @@ from langgraph.graph import END, START, StateGraph
 
 from doc_comparer import (
     AGENTS, Corpus, FlowState, Renderer, build_flow, file_merge, load_config,
-    load_library, make_doc_tools, run_flow, select, stage_names,
+    load_library, run_flow, select, stage_names,
 )
 from doc_comparer.graph import deep_node, ingest_node
 from doc_comparer.skills import is_mounted
@@ -106,24 +106,12 @@ def test_stage_names_are_the_graphs_nodes(corpus, cfg):
     assert set(stage_names()) <= set(nodes)
 
 
-def build_reviewer(cfg, corpus, *, model=None, library=None):
-    """What a new `agents/reviewer/__init__.py` would expose — the same `build`
-    signature every agent has, which is the whole reason `deep_node` can stay
-    generic."""
-    from deepagents import create_deep_agent
-    from langchain.agents.middleware import TodoListMiddleware
-
-    a = cfg["agents"]["reviewer"]
-    return create_deep_agent(model=model, tools=make_doc_tools(corpus),
-                             system_prompt=a["system_prompt"],
-                             middleware=[TodoListMiddleware()], name="reviewer")
-
-
 def test_adding_a_stage_is_a_node_and_an_edge(corpus, cfg, monkeypatch):
-    """A third stage is a directory under agents/ exposing `build`, one line in
-    registry.py, and a node and an edge in graph.py — nothing else. This does
-    exactly those three things by hand to prove it."""
-    monkeypatch.setitem(AGENTS, "reviewer", build_reviewer)
+    """A third stage is a directory under agents/, one entry in the AGENTS
+    table, and a node and an edge in graph.py — no new Python at all. The entry
+    below is the whole of it; `build_agent` does the rest from the config."""
+    monkeypatch.setitem(AGENTS, "reviewer", {"tools": lambda c: [],
+                                             "subagent_tools": {}})
     extended = {**cfg, "agents": {**cfg["agents"], "reviewer": {
         "system_prompt": "You check the report against the notes.",
         "task_prompt": "Review /COMPARISON.md.",

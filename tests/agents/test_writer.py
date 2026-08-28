@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from doc_comparer import AGENTS, Corpus, Renderer, load_config, load_library, run, skill_files
+from doc_comparer import Corpus, Renderer, load_config, build_agent, load_library, run, skill_files
 
 from tests.helpers import Capturing, blank_corpus
 
@@ -35,7 +35,7 @@ def corpus(tmp_path_factory) -> Corpus:
 
 
 def build(cfg, corpus, **kw):
-    return AGENTS["writer"](cfg, corpus, **kw)
+    return build_agent("writer", cfg, corpus, **kw)
 
 
 def test_writer_keeps_source_access(cfg):
@@ -49,7 +49,7 @@ def test_granted_skills_reach_the_system_prompt(corpus, cfg, library):
     nothing unless its description lands in the prompt with a path to read."""
     model = Capturing(script=[AIMessage(content="done")])
     model.prompts = []
-    agent = build(cfg, corpus, model=model, library=library)
+    agent = build(cfg, corpus, model=model)
     run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}),
         files=skill_files(cfg, "writer", library))
 
@@ -67,6 +67,6 @@ def test_an_agent_without_skills_gets_no_skills_section(corpus, cfg, library):
                               "writer": {**cfg["agents"]["writer"], "skills": []}}}
     model = Capturing(script=[AIMessage(content="done")])
     model.prompts = []
-    agent = build(bare, corpus, model=model, library=library)
+    agent = build(bare, corpus, model=model)
     run(agent, "go", {"recursion_limit": 10}, Renderer({"show_thinking": False}))
     assert "## Skills System" not in model.prompts[0]

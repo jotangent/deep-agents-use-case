@@ -10,7 +10,7 @@ The graph is written out in `build_flow` rather than read off the config, so
 the shape lives in one readable place and a branch or a loop is an edit here
 rather than a new config feature. `ingest` is built in — it is the one node
 that is mechanism rather than behaviour. Adding a stage is a directory under
-`agents/`, one line in `agents/registry.py`, plus a node and an edge below.
+`agents/`, one entry in `agent.py`'s AGENTS table, plus a node and an edge below.
 
 Each stage is followed by a review gate: a node that shows the human what the
 stage wrote and waits. Approve continues, edits are merged into the scratchpad,
@@ -32,8 +32,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from .agent import build_agent
 from .agents import skill_files
-from .agents.registry import AGENTS
 from .config import load_config
 from .corpus import Corpus
 from .renderer import Renderer
@@ -115,7 +115,7 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None,
     a = cfg["agents"][role]
 
     def node(state: FlowState) -> dict:
-        agent = AGENTS[role](cfg, corpus, model=model, library=library)
+        agent = build_agent(role, cfg, corpus, model=model)
         task, globs = a["task_prompt"], a["reads"]
         if asked := revisions(state, role):
             globs = [*globs, *a["writes"]]
