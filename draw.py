@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Draw the flow as a Mermaid diagram, from the graph and the config.
 
+    python draw.py           # write flow.mmd at the repo root, and print it
     python draw.py --png     # write flow.png  <- the one you want
-    python draw.py           # write flow.mmd (source), print it
     python draw.py --svg     # write flow.svg — scales, stays crisp
-    python draw.py --stdout  # print the source, write nothing
-    python draw.py --png -o docs/architecture.png
 
 No model, no provider, no PDFs, no compiled graph — it takes the stage order
 from `doc_comparer.flow.STAGES`, the same list `build_flow` wires, and
