@@ -28,7 +28,11 @@ def _guard(fn, *a):
         return f"ERROR: {e}"
 
 
-def make_tools(corpus) -> list:
+# ── tools that need the corpus ────────────────────────────────────────────────
+# Built inside a function because they close over a resource that only exists at
+# run time — the folder is chosen when the run starts.
+
+def _corpus_tools(corpus) -> list:
     @tool
     def list_documents() -> str:
         """List the documents with page counts. Call this first — it gives you
@@ -67,3 +71,16 @@ def make_tools(corpus) -> list:
         return "\n".join(found[:60])
 
     return [list_documents, read_document, search_documents, document_outline]
+
+
+# ── tools that need nothing ───────────────────────────────────────────────────
+# (none yet — a plain module-level @tool goes here)
+
+
+# ── the agent's tool surface ──────────────────────────────────────────────────
+
+def make_tools(corpus) -> list:
+    """Everything this agent can call."""
+    return [
+        *_corpus_tools(corpus),
+    ]

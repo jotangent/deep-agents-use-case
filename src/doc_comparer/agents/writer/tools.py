@@ -2,9 +2,17 @@
 
 No list_documents — its corpus is already in the system-prompt header, and not
 having the tool is one fewer way for it to go re-survey instead of writing.
+
+# A tool sees ONLY its own arguments. It cannot read the scratchpad — that
+# belongs to deepagents' filesystem middleware, and the agent reads it with
+# read_file. So a tool takes what it needs as parameters, or closes over a
+# resource like the corpus.
 """
 
 from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from langchain_core.tools import tool
 
@@ -27,7 +35,11 @@ def _norm(s: str) -> str:
     return " ".join(s.split()).lower()
 
 
-def make_tools(corpus) -> list:
+# ── tools that need the corpus ────────────────────────────────────────────────
+# Built inside a function because they close over a resource that only exists at
+# run time — the folder is chosen when the run starts.
+
+def _corpus_tools(corpus) -> list:
     @tool
     def read_document(name: str, start_page: int = 1, end_page: int = 0) -> str:
         """Read a document's text with page markers. Use this to SETTLE a dispute
@@ -71,3 +83,25 @@ def make_tools(corpus) -> list:
                 "either you are paraphrasing, or it came from another document.")
 
     return [read_document, search_documents, verify_quote]
+
+
+# ── tools that need nothing ───────────────────────────────────────────────────
+
+@tool
+def current_time(timezone: str = "Asia/Manila") -> str:
+    """The current date and time. Use this to date the report — do not guess
+    today's date, and do not carry one over from a source document."""
+    try:
+        return datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M %Z")
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: unknown timezone {timezone!r} ({e})"
+
+
+# ── the agent's tool surface ──────────────────────────────────────────────────
+
+def make_tools(corpus) -> list:
+    """Everything this agent can call."""
+    return [
+        *_corpus_tools(corpus),
+        current_time,
+    ]

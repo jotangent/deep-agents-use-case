@@ -14,6 +14,8 @@ text — that is where a tool's behaviour is cheapest to pin down.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -94,10 +96,13 @@ def test_each_agent_gets_its_own_private_tools_and_not_the_others(one_page, cfg)
 
     assert set(comparer) >= {"list_documents", "read_document",
                              "search_documents", "document_outline"}
-    assert set(writer) >= {"read_document", "search_documents", "verify_quote"}
+    assert set(writer) >= {"read_document", "search_documents", "verify_quote",
+                           "current_time"}
 
     assert "verify_quote" not in comparer
     assert "document_outline" not in writer
+    # current_time dates the report, and only the writer writes one
+    assert "current_time" not in comparer
     # deliberate: the writer's corpus is already in its prompt header, and not
     # having the tool is one fewer way for it to re-survey instead of writing
     assert "list_documents" not in writer
@@ -326,3 +331,19 @@ def test_document_outline_says_so_when_there_are_none(tmp_path_factory):
 def test_document_outline_returns_errors_as_text(quotable):
     outline = tool(quotable, "comparer", "document_outline")
     assert outline.invoke({"name": "nope"}).startswith("ERROR:")
+
+
+# -- current_time --
+
+def test_current_time_reads_the_clock(quotable):
+    """The one tool that closes over nothing — it needs no corpus, which is why
+    it is a plain module-level @tool rather than one built inside a factory."""
+    now = tool(quotable, "writer", "current_time")
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", now.invoke({}))
+
+
+def test_current_time_returns_a_bad_timezone_as_text(quotable):
+    """Like the corpus tools: a message the model can act on, not an exception
+    that kills the run."""
+    now = tool(quotable, "writer", "current_time")
+    assert now.invoke({"timezone": "Mars/Olympus_Mons"}).startswith("ERROR:")

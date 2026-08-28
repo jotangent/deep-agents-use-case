@@ -9,6 +9,16 @@
 from __future__ import annotations
 
 
+# ── tools that need the corpus ────────────────────────────────────────────────
+# (none)
+
+
+# ── tools that need nothing ───────────────────────────────────────────────────
+# (none)
+
+
+# ── the agent's tool surface ──────────────────────────────────────────────────
+
 def make_tools(corpus) -> list:
     """doc-analyst has no tools of its own, and returning an empty list is what
     keeps it that way: build_agent leaves the `tools` key out of the subagent
