@@ -15,8 +15,7 @@ skills: [comparison-report, evidence-citations]
 # Every name here must EXIST on the provider it names — an Azure deployment that
 # was never created 404s the moment this stage starts, having let the comparer
 # run first. `gpt-5` is the deployment this repo's resource actually has; check
-# yours before naming another. The comparer next door omits the block entirely
-# and demonstrates the fallback.
+# yours before naming another.
 model:
   databricks: databricks-claude-haiku-4-5
   azure_openai: gpt-5

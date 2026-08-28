@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
-from .model import _PROVIDERS, provider
+from .model import _DEFAULT_ENV, _PROVIDERS, default_model, provider
 
 # ── where things are on disk ───────────────────────────────────────────────
 # Resolved from this file's own location. These are the constants that break
@@ -153,7 +153,7 @@ def load_config(path: str | Path = CONFIG_PATH, *,
     load_dotenv(ENV_PATH, override=False)
     # Once, here: a bad MODEL_PROVIDER must fail before anything is built, not
     # at the first model call minutes into a run.
-    provider()
+    active = provider()
 
     cfg: dict = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
@@ -173,7 +173,22 @@ def load_config(path: str | Path = CONFIG_PATH, *,
     rv = cfg.setdefault("review", {})
     rv["enabled"] = str(rv.get("enabled", False)).lower() in ("1", "true", "yes", "on")
     rv.setdefault("revision_prompt", DEFAULT_REVISION_PROMPT)
-    return _normalize(cfg, agents_dir)
+    _normalize(cfg, agents_dir)
+
+    # An agent that names no model of its own for the active provider falls back
+    # to the environment's default, so that default has to be there. Checked
+    # here, with the agents known, because only they say whether it is needed:
+    # a tree where every agent names its own does not need it at all. Left to
+    # the first call it would surface as an empty model name deep inside a
+    # provider SDK, with the earlier stages already run and paid for.
+    if not default_model(active):
+        bare = sorted(r for r, a in cfg["agents"].items() if not a["model"].get(active))
+        if bare:
+            raise ValueError(
+                f"{_DEFAULT_ENV[active]} is not set in .env, and these agents "
+                f"name no {active} model of their own: {', '.join(bare)}. Set it, "
+                f"or give each a `model:` block naming one.")
+    return cfg
 
 
 # ── tracing ────────────────────────────────────────────────────────────────

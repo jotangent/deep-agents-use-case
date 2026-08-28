@@ -42,7 +42,7 @@ src/doc_comparer/
     tools.py               make_tools(corpus) — private to this agent
     skills/                SKILL.md procedures only this agent uses
     subagents/<name>/      subagent.yaml, prompt.md, tools.py, skills/
-tests/                     101 tests, no model or workspace
+tests/                     102 tests, no model or workspace
 ARCHITECTURE.md            the split, the modules, the seam, and the traps
 ```
 
@@ -408,9 +408,15 @@ A name per provider, not a bare string: `databricks-claude-sonnet-4-5` means
 nothing to Azure, and the point of `MODEL_PROVIDER` is that flipping it alone
 keeps the app running. Omit the block, or omit one provider's line, and that
 agent falls back to `DATABRICKS_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` from
-`.env`. The shipped tree shows both: `writer` names its own on each side,
-`comparer` names none. A key that is not a provider name — `azure:` — is
-rejected at load, naming the agent, rather than silently falling back.
+`.env`. Both shipped agents name their own on both sides, so which model a stage
+runs on is readable in its own `agent.yaml` rather than inferred from the
+environment. A key that is not a provider name — `azure:` — is rejected at load,
+naming the agent, rather than silently falling back.
+
+If an agent *does* rely on the fallback, the variable behind it has to be set:
+`load_config()` raises when `DATABRICKS_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` is
+missing **and** some agent needs it, naming both. A tree where every agent names
+its own — the shipped one — loads fine with the variable unset.
 
 **Every name has to exist on the provider it names.** Nothing validates that at
 load time — it cannot, without calling the provider — so a deployment or

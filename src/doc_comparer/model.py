@@ -10,6 +10,12 @@ import os
 
 _PROVIDERS = ("databricks", "azure_openai")
 
+# The variable naming each provider's default model — what an agent gets when
+# its own `model:` map does not name one. Kept as a map so config.py can say
+# which variable is missing without hard-coding the pairing a second time.
+_DEFAULT_ENV = {"databricks": "DATABRICKS_ENDPOINT",
+                "azure_openai": "AZURE_OPENAI_DEPLOYMENT"}
+
 
 def provider() -> str:
     """The active provider, from MODEL_PROVIDER. Defaults to databricks because
@@ -18,6 +24,12 @@ def provider() -> str:
     if p not in _PROVIDERS:
         raise ValueError(f"MODEL_PROVIDER must be one of {_PROVIDERS}, got {p!r}")
     return p
+
+
+def default_model(active: str | None = None) -> str:
+    """The active provider's default model name, from the environment — "" when
+    it is unset. Only agents that do not name their own ever need it."""
+    return os.environ.get(_DEFAULT_ENV[active or provider()], "").strip()
 
 
 def make_model(overrides: dict | None = None):
@@ -34,14 +46,13 @@ def make_model(overrides: dict | None = None):
     (langchain-ai/deepagents#2262), so both branches return an instance.
     """
     active = provider()
-    name = (overrides or {}).get(active) or ""
+    name = (overrides or {}).get(active) or default_model(active)
 
     if active == "databricks":
         from databricks_langchain import ChatDatabricks
-        return ChatDatabricks(model=name or os.environ.get("DATABRICKS_ENDPOINT", ""))
+        return ChatDatabricks(model=name)
 
     from langchain_openai import AzureChatOpenAI
-    name = name or os.environ.get("AZURE_OPENAI_DEPLOYMENT", "")
     return AzureChatOpenAI(
         azure_deployment=name,
         api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21"),

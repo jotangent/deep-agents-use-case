@@ -88,6 +88,29 @@ def test_an_unknown_provider_key_on_an_agent_is_rejected(tmp_path):
         load_config(agents_dir=agents)
 
 
+def test_a_missing_default_is_rejected_only_when_an_agent_needs_it(tmp_path, monkeypatch):
+    """The fallback has to exist for whoever uses it. An agent that names its
+    own model does not, so a tree where every agent does must still load with
+    the variable unset — otherwise the check would forbid a valid deployment."""
+    agents = tmp_path / "agents"
+    shutil.copytree(AGENTS_DIR, agents)
+    monkeypatch.setenv("MODEL_PROVIDER", "databricks")
+    # Set empty, not deleted: load_dotenv(override=False) would fill a deleted
+    # name back in from the developer's own .env and the test would prove nothing.
+    monkeypatch.setenv("DATABRICKS_ENDPOINT", "")
+
+    # every shipped agent names its own, so nothing needs the default
+    assert load_config(agents_dir=agents)["agents"]["writer"]["model"]["databricks"]
+
+    # strip one agent's block and the same load now names it, and the variable
+    path = agents / "comparer" / "agent.yaml"
+    spec = yaml.safe_load(path.read_text())
+    del spec["model"]
+    path.write_text(yaml.safe_dump(spec))
+    with pytest.raises(ValueError, match=r"DATABRICKS_ENDPOINT is not set.*comparer"):
+        load_config(agents_dir=agents)
+
+
 def test_values_are_literal_not_substituted(tmp_path):
     """There is no ${VAR} expansion any more: a value is whatever the YAML says.
     Credentials were never in the YAML — the SDKs read them from os.environ."""
@@ -106,11 +129,14 @@ def test_the_task_prompt_comes_from_the_agent_yaml(cfg):
 
 # ── normalize ──────────────────────────────────────────────────────────────
 
-def test_the_shipped_agents_demonstrate_both_model_cases(cfg):
-    """One agent names its own model per provider, the other omits the block —
-    so the shipped tree shows the override and the fallback side by side."""
-    assert set(cfg["agents"]["writer"]["model"]) == {"databricks", "azure_openai"}
-    assert cfg["agents"]["comparer"]["model"] == {}
+def test_every_shipped_agent_names_a_model_for_both_providers(cfg):
+    """Both stages state their model outright, one line per provider, so which
+    model a stage runs on is readable in its own agent.yaml rather than inferred
+    from the environment. The fallback for an agent that names none is still the
+    mechanism — see the two tests below — it is just not what the tree ships."""
+    for role in ("comparer", "writer"):
+        assert set(cfg["agents"][role]["model"]) == {"databricks", "azure_openai"}
+        assert all(cfg["agents"][role]["model"].values())
 
 
 def test_an_agent_with_no_model_block_gets_an_empty_map():

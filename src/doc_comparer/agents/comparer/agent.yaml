@@ -13,9 +13,14 @@ reads: []
 writes: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
 skills: [document-triage, handoff-notes]
 
-# No `model:` block, so this agent takes the environment's default —
-# DATABRICKS_ENDPOINT or AZURE_OPENAI_DEPLOYMENT, whichever MODEL_PROVIDER
-# selects. The writer next door names its own, per provider.
+# The model this agent uses, per provider — the provider itself comes from
+# MODEL_PROVIDER in .env. Omit the block, or omit one provider's line, to fall
+# back to DATABRICKS_ENDPOINT / AZURE_OPENAI_DEPLOYMENT. Every name has to EXIST
+# on the provider it names; nothing can check that at load time without calling
+# the provider, so a name that was never deployed fails when this stage starts.
+model:
+  databricks: databricks-claude-sonnet-4-5
+  azure_openai: gpt-5
 
 # Subagents: this agent's own, not a shared pool. One directory name per entry,
 # under subagents/. A subagent inherits its parent's tools and scratchpad, but

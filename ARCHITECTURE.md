@@ -16,7 +16,7 @@ rewrite to point this at a different domain?*
 | `agent.py` the one `create_deep_agent` call | |
 | `renderer.py` the live view | |
 | `graph.py` **above the app banner** — `FlowState`, reducers, deep/gate nodes, streaming | `graph.py` **below it** — the corpus tools, the header, the wiring |
-| **705 lines, and not one domain word** | **412 lines** |
+| **748 lines, and not one domain word** | **245 lines** |
 
 `graph.py` is the one file the split runs *through* rather than around. Its top
 half is mechanism — how a deep agent becomes a node, how the scratchpad hands
@@ -100,7 +100,9 @@ the repo root holds what a deployer changes. `setup_langsmith()` takes no
 arguments for the same reason.
 
 `load_config` calls `provider()` once, so a typo in `MODEL_PROVIDER` raises
-there rather than at the first model call.
+there rather than at the first model call — and once the agents are known it
+checks the same way that the active provider's default model name is set, but
+only when some agent actually falls back to it.
 
 Validation happens here, at load time, because a typo would otherwise surface
 minutes into a paid run: a missing prompt, a subagent missing a required key, a
