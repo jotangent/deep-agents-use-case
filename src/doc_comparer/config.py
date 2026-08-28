@@ -1,18 +1,11 @@
-"""Loading and validating the configuration.
+"""Paths, the merged configuration, and tracing.
 
-It arrives in pieces — config.yaml for everything that is not an agent, and one
-directory per agent holding its own agent.yaml and prompt.md — and
-leaves as one merged dict. Callers see the merged shape and nothing else:
+config.yaml plus one directory per agent go in; one dict comes out, and callers
+see only that shape:
 
-    cfg["model"] / ["docs"] / ["run"] / ["review"] / ["langsmith"] / ["question"]
-    cfg["agents"][role]["system_prompt"]   <- that agent's prompt.md
-    cfg["agents"][role]["task_prompt"]     <- its agent.yaml `task:`
-    cfg["agents"][role]["reads"] / ["writes"] / ["skills"] / ["model"]
-    cfg["agents"][role]["subagent_dirs"]   <- spec name -> its directory
-    cfg["agents"][role]["subagents"]       <- one dict per subagents/<dir>/
-
-Keeping that shape is what lets graph.py, the diagram and both front ends stay
-indifferent to how many files it took to build.
+    cfg["model"] ["docs"] ["run"] ["review"] ["langsmith"] ["question"]
+    cfg["agents"][role]["system_prompt"] ["task_prompt"] ["reads"] ["writes"]
+                       ["skills"] ["model"] ["subagents"] ["subagent_dirs"] ["report"]
 """
 
 from __future__ import annotations
@@ -48,21 +41,16 @@ Feedback:
 
 
 def _read(path: Path) -> str:
-    """A prompt file's text, or "" if it is not there.
-
-    Absent rather than raising, so a half-written agent directory fails in
-    `_normalize` with the agent and the missing key named, the same way a config
-    with an empty prompt always has.
-    """
+    """A prompt file's text, or "" if absent — so a half-written agent directory
+    fails in `_normalize` with the agent and the missing key named."""
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
 def _load_agent(folder: Path) -> dict:
     """One agent directory as the dict the merged config carries for it.
 
-    The YAML holds the contract — globs, skills, subagent directories, the task
-    prompt, an optional model override. The system prompt is a file beside it,
-    because it is long prose and a block scalar is a bad place to edit prose.
+    agent.yaml holds the contract; prompt.md holds the system prompt, because it
+    is long prose and a block scalar is a bad place to edit prose.
     """
     a = yaml.safe_load(_read(folder / "agent.yaml")) or {}
     a["system_prompt"] = _read(folder / "prompt.md")
@@ -82,9 +70,8 @@ def _load_agent(folder: Path) -> dict:
 def _load_subagent(folder: Path) -> dict:
     """One subagents/<dir>/ as a deepagents SubAgent spec.
 
-    `name` comes from subagent.yaml, not from the directory: the directory has
-    to be importable (`doc_analyst`) and the name is what the model calls
-    (`doc-analyst`).
+    `name` comes from subagent.yaml, not the directory: the directory has to be
+    importable (`doc_analyst`), the name is what the model calls (`doc-analyst`).
     """
     spec = yaml.safe_load(_read(folder / "subagent.yaml")) or {}
     spec["system_prompt"] = _read(folder / "prompt.md")
@@ -94,12 +81,9 @@ def _load_subagent(folder: Path) -> dict:
 def _normalize(cfg: dict, agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Fill in defaults and validate the cross-references.
 
-    Names are checked here rather than at run time, because a typo would
-    otherwise surface minutes into a paid run: a subagent missing a required
-    key, or anyone naming a skill with no folder behind it.
-
-    The stages themselves are NOT declared here — `doc_comparer/graph.py` wires
-    the graph by hand. This map only says what each stage is.
+    Checked here rather than at run time, because a typo would otherwise surface
+    minutes into a paid run. The stages themselves are NOT declared here —
+    graph.py wires them by hand; this map only says what each stage is.
     """
     from .skills import read_skills, skills_dir
 
@@ -141,14 +125,10 @@ def load_config(path: str | Path = CONFIG_PATH, *,
                 agents_dir: str | Path = AGENTS_DIR) -> dict:
     """Load config.yaml and every agent directory into one merged dict.
 
-    Values are literal — there is no ${VAR} substitution. Credentials never
-    appear in the YAML anyway: model.py and the LangChain SDKs read
-    DATABRICKS_TOKEN, AZURE_OPENAI_API_KEY and LANGSMITH_API_KEY straight from
-    the environment. .env is loaded here so they are there when they do;
-    override=False means anything already exported in the shell wins.
-
-    `agents_dir` is injectable so a test can point the loader at a throwaway
-    tree — skills are resolved inside it too, so that relocates the whole lot.
+    Values are literal — no ${VAR}. Credentials never appear in the YAML:
+    model.py and the LangChain SDKs read them from the environment, and .env is
+    loaded here so they are there when they do. `agents_dir` is injectable, and
+    since skills resolve inside it, that relocates the whole lot.
     """
     load_dotenv(ENV_PATH, override=False)
 
@@ -182,10 +162,9 @@ def load_config(path: str | Path = CONFIG_PATH, *,
 
 def setup_langsmith(cfg: dict) -> str:
     """Enable tracing from env vars. LangChain auto-instruments from these, so
-    turning tracing on is a config change, not a code change — nothing here
-    imports langsmith.
+    this is a config change, not a code change — nothing here imports langsmith.
 
-    Note: trace payloads carry tool outputs, i.e. document text, to LangSmith's
+    Trace payloads carry tool outputs, i.e. DOCUMENT TEXT, to LangSmith's
     servers. Fine for public policy PDFs; check before using private documents.
     """
     if not cfg.get("enabled"):

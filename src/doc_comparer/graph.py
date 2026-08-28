@@ -1,24 +1,10 @@
-"""The parent graph: ingest, then one node per stage, wired by hand.
+"""The parent graph: state, ingest, one node per stage, the gates, streaming.
 
 Each deep agent is a node. The handoff between them is the `files` scratchpad,
-never the message list: every stage is invoked with a FRESH conversation plus
-the files its `reads` globs select, which is what deepagents already does for
-its own subagents. Stage boundaries are checkpointed, so a failed later stage
-resumes without re-reading the PDFs.
-
-The graph is written out in `build_flow` rather than read off the config, so
-the shape lives in one readable place and a branch or a loop is an edit here
-rather than a new config feature. `ingest` is built in — it is the one node
-that is mechanism rather than behaviour. Adding a stage is a directory under
-`agents/`, one entry in `agent.py`'s AGENTS table, plus a node and an edge below.
-
-Each stage is followed by a review gate: a node that shows the human what the
-stage wrote and waits. Approve continues, edits are merged into the scratchpad,
-and revise loops back to the same stage with the comments attached. The gate is
-its own node rather than a tail on `deep_node` because LangGraph re-runs a node
-from the top when you resume it — anything expensive sharing a node with an
-`interrupt()` would run twice. `review.enabled: false` makes every gate a
-no-op, which is what the terminal script uses.
+never the message list. The shape is spelled out in `build_flow` rather than
+read off the config, so a branch or a loop is an edit there. Adding a stage: a
+directory under agents/, an entry in agent.py's AGENTS table, a node and an
+edge. See ARCHITECTURE.md for why the seam is shaped this way.
 """
 
 from __future__ import annotations
@@ -59,9 +45,9 @@ def file_merge(left: dict | None, right: dict | None) -> dict:
 class FlowState(TypedDict):
     """What crosses a stage boundary — and nothing more.
 
-    The Corpus is deliberately absent: it is megabytes of extracted PDF text
-    and would land in every checkpoint. Only `folder` is kept, which is enough
-    to rebuild it deterministically with no model and no network.
+    The Corpus is deliberately absent: megabytes of PDF text that would land in
+    every checkpoint. `folder` is enough to rebuild it, with no model and no
+    network.
     """
 
     question: str
@@ -97,18 +83,11 @@ def revisions(state: FlowState, role: str) -> list[dict]:
 def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None):
     """One deep agent as a graph node.
 
-    Invokes it with a fresh message list, its mounted skills, and the files its
-    `reads` globs select; returns only the files its `writes` globs claim — so a
-    stage cannot quietly leak scratch work into the next one.
-
-    Mounted skills are stripped from the output even when a permissive `writes`
-    glob would match them: they are an input to this stage, not its work, and
-    the next stage mounts its own.
-
-    On a revise the stage is also seeded with its own previous `writes` and told
-    what the human asked for. The seeding is not optional: `comparer` has
-    `reads: []`, so without it the stage would be asked to revise a draft it
-    cannot see.
+    Invoked with a fresh message list, its mounted skills and the files its
+    `reads` globs select; returns only what its `writes` globs claim, so a stage
+    cannot leak scratch work into the next one. On a revise it is also seeded
+    with its own previous output — `comparer` has `reads: []`, so without that
+    it would be asked to revise a draft it cannot see.
     """
     a = cfg["agents"][role]
 
@@ -142,14 +121,11 @@ def deep_node(role: str, cfg: dict, *, corpus: Corpus, model=None):
 def gate_node(role: str, cfg: dict, next_role: str | None = None):
     """The human review gate that follows `role` — one node, deliberately tiny.
 
-    LangGraph re-executes a node from the top when you resume it, so everything
-    beside the `interrupt()` runs twice. That is the whole reason this is its
-    own node rather than a tail on `deep_node`: here, running twice costs a dict
-    comprehension.
-
-    The human is shown everything the stage wrote and may edit the subset the
-    NEXT stage will actually read — for the last gate, its own output. Both come
-    off the config, so no filename is written down here.
+    LangGraph re-executes a node from the top on resume, so everything beside
+    the `interrupt()` runs twice. That is why this is its own node rather than a
+    tail on `deep_node`: here, running twice costs a dict comprehension. The
+    human sees everything the stage wrote and may edit the subset the NEXT stage
+    reads — for the last gate, its own output. Both come off the config.
     """
     a = cfg["agents"][role]
 
@@ -183,12 +159,7 @@ def gate_route(role: str, next_node: str):
 
 
 def pending_review(flow, thread_id: str) -> dict | None:
-    """The interrupt payload if the flow is paused, else None.
-
-    `StateSnapshot.interrupts` is the flat view langgraph 1.2 added over
-    `.tasks[*].interrupts`; either would work, this one does not care which task
-    raised it.
-    """
+    """The interrupt payload if the flow is paused, else None."""
     snap = flow.get_state({"configurable": {"thread_id": thread_id}})
     return snap.interrupts[0].value if snap.interrupts else None
 
@@ -205,9 +176,8 @@ GATES = {"comparer": "review_compare", "writer": "review_report"}
 def stage_names(cfg: dict | None = None) -> list[str]:
     """Every node of the parent graph, in order — what a front end labels.
 
-    The gates are listed only when they can actually pause, so the breadcrumb
-    matches the run rather than the wiring. No cfg means no gates, which is the
-    shape `main.py` runs in.
+    Gates are listed only when they can actually pause, so a breadcrumb matches
+    the run rather than the wiring.
     """
     gated = bool(cfg and (cfg.get("review") or {}).get("enabled"))
     names = ["ingest"]
@@ -229,17 +199,8 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
     The checkpointer goes on the parent ONLY — each agent inherits it as a
     subgraph, and passing one to create_deep_agent too would open a second
     namespace. `models` maps a role to a model instance so tests need no
-    provider, and `checkpointer` is injectable so a run can resume across
-    builds.
-
-    The gates are always wired; `review.enabled` decides whether they pause. A
-    disabled gate returns nothing and routes straight on, so the graph is the
-    old linear one with two extra no-ops in it.
-
-    The shape is spelled out below rather than looped over. A stage that should
-    fan out or branch is an edge to add here — the node building, the
-    reads/writes contract and the skill mounting are already per-role, so it is
-    an edge and a node, not a rewrite.
+    provider. The gates are always wired; `review.enabled` decides whether they
+    pause, so a disabled run is the linear graph with two no-ops in it.
     """
     models = models or {}
 
@@ -268,8 +229,8 @@ def build_flow(cfg: dict, corpus: Corpus, *, models: dict | None = None,
 def run_flow(flow, question: str, cfg: dict, renderer: Renderer) -> dict:
     """Stream the flow, rendering live, and return the final parent state.
 
-    Returns as soon as a gate pauses, too — ask `pending_review` which it was,
-    and resume by streaming a `Command(resume=...)` on the same thread_id.
+    Returns as soon as a gate pauses too — ask `pending_review` which it was,
+    and resume with a `Command(resume=...)` on the same thread_id.
     """
     return stream(flow, {"question": question, "files": {}, "stage_notes": [],
                          "reviews": []}, cfg, renderer)
@@ -278,9 +239,7 @@ def run_flow(flow, question: str, cfg: dict, renderer: Renderer) -> dict:
 def studio_flow():
     """Zero-argument factory for LangGraph Studio, named in langgraph.json.
 
-    Studio calls a factory with no arguments, so it cannot be pointed at
-    `build_flow`, which needs a config and a Corpus. The folder comes from
-    DOC_FOLDER because Studio has nobody to ask.
+    Studio has nobody to ask for a folder, so DOC_FOLDER supplies it.
     """
     cfg = load_config()
     return build_flow(cfg, Corpus(os.environ["DOC_FOLDER"], cfg.get("docs") or {}))
@@ -315,8 +274,8 @@ def run(agent, question: str, cfg: dict, renderer: Renderer,
         files: dict | None = None) -> dict:
     """Stream one bare deep agent, without the flow around it.
 
-    `files` seeds the scratchpad — pass `skill_files(cfg, role)` here if the
-    agent was built with skills, or they will not be in the prompt.
+    `files` seeds the scratchpad — pass `skill_files(cfg, role)` if the agent
+    was built with skills, or they will not be in its prompt.
     """
     return stream(agent, {"messages": [{"role": "user", "content": question}],
                           "files": files or {}}, cfg, renderer)

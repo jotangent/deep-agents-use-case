@@ -1,20 +1,10 @@
 """Skills — SKILL.md folders, mounted into an agent's scratchpad.
 
-deepagents' SkillsMiddleware lists each mounted skill's name and description in
-the system prompt and lets the agent `read_file` the body only when it decides
-the skill applies: progressive disclosure, so a long procedure costs two lines
-of context until it is actually needed.
-
-Nothing here parses frontmatter — SkillsMiddleware re-parses it out of the
-mounted file, so SKILL.md is mounted verbatim and all this module needs is the
-folder name and the text. Skills resolve PER OWNER, against that owner's own
-skills/ folder: an agent's under `agents/<role>/skills/`, a subagent's under
-`agents/<role>/subagents/<dir>/skills/`. There is no merged library, so two
-agents wanting the same skill keep two copies — the price of an agent directory
-that lifts out whole.
-
-Adding a skill: a folder in an owner's skills/ plus its name in that owner's
-agent.yaml or subagent.yaml. No code.
+deepagents' SkillsMiddleware lists a mounted skill's name and description in the
+prompt and reads the body only on demand. Nothing here parses frontmatter; it
+re-parses it out of the mounted file, so all this needs is a folder name and the
+text. Skills resolve PER OWNER, against that owner's own skills/ folder — there
+is no merged library. Adding one: a folder plus its name in a YAML. No code.
 """
 
 from __future__ import annotations

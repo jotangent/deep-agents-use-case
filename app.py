@@ -3,16 +3,14 @@
     pip install -e .        # once
     streamlit run app.py
 
-Same flow, same config, same doc_comparer package as apps/cli.py. The
-only thing that changes is where the run is watched: Renderer already accepts
-any file-like `out`, so the live plan/tool/delegation view is reused verbatim
-rather than reimplemented for the browser.
+The only front end. Renderer already accepts any file-like `out`, so the live
+plan/tool/delegation view is reused verbatim rather than reimplemented for the
+browser.
 
 Documents arrive by upload (which is what a hosted deployment needs — there is
 no user filesystem to point at) or by server-side path when running locally.
 
-This is also the only front end with the review gates, because it is the only
-one with a human in front of it. A run is therefore not one call any more but a
+The review gates need a human in front of them, so a run is not one call but a
 phase held in session_state:
 
     idle -> running -> paused -> running -> ... -> done
@@ -545,7 +543,7 @@ if phase == "running":
         text, paths = extract_report(final)
         saved = None
         if text is not None:
-            # The repo root, not apps/ — see doc_comparer.paths.
+            # The repo root — see REPO_ROOT in doc_comparer.config.
             target = REPO_ROOT / "COMPARISON.md"
             target.write_text(text, encoding="utf-8")
             saved = str(target)

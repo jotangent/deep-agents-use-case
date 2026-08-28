@@ -1,14 +1,9 @@
 """Renderer — watching the agent think.
 
-Streamed with stream_mode=["updates","values"], subgraphs=True, which yields
-(namespace, mode, payload). The plan comes from the `todos` state key,
-scratchpad lines from `files`, and indent depth from the namespace — so
-indented lines are literally work inside a subagent's isolated context.
-
-Since the agents became nodes of a parent flow the namespace gained a level:
-ns[0] is now the stage ("compare:<uuid>"), and a subagent sits one deeper at
-("compare", "tools"). Indenting by len(ns)-1 keeps nesting reading exactly as
-it did when there was one agent at the root.
+Fed (namespace, mode, payload) events by `graph.stream`. The plan comes from the
+`todos` state key, scratchpad lines from `files`, indent depth from the
+namespace — so an indented line is literally work inside a subagent's isolated
+context. ns[0] is the stage, a subagent sits one deeper, hence len(ns)-1.
 """
 
 from __future__ import annotations

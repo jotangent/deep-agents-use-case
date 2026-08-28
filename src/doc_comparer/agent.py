@@ -32,10 +32,9 @@ AGENTS = {
 def build_agent(role, cfg, corpus, *, model=None):
     """Assemble one deep agent by role. Returns a compiled graph.
 
-    `model` is injectable so tests need no provider. Skills only appear in the
-    prompt if the matching files are in state, so an agent built here must be
-    invoked with `skill_files(cfg, role)` merged into its `files` — the flow
-    does that at the seam, and `run()` does it for a bare agent.
+    `model` is injectable so tests need no provider. Skills reach the prompt
+    only if their files are in state, so whatever invokes this must merge
+    `skill_files(cfg, role)` into `files` — the flow does it at the seam.
     """
     from deepagents import create_deep_agent
     from langchain.agents.middleware import TodoListMiddleware

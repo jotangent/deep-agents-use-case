@@ -13,8 +13,8 @@ class Corpus:
     """A folder of PDFs, extracted once and held as pages in memory.
 
     Pure and testable: no model, no network. Page numbers are preserved so the
-    agent can cite `NIST-AI-RMF p.14` — which is the whole point for policy
-    documents, where a claim without a page is unusable.
+    agent can cite `NIST-AI-RMF p.14` — a policy claim without a page is
+    unusable.
     """
 
     def __init__(self, folder: str | Path, cfg: dict | None = None):
@@ -122,11 +122,8 @@ class Corpus:
 
 
 def make_doc_tools(corpus: Corpus) -> list:
-    """Wrap Corpus as LangChain tools.
-
-    Errors return as text, not exceptions, so the model can read the message
-    and correct itself instead of killing the run.
-    """
+    """Wrap Corpus as LangChain tools. Errors come back as text, not exceptions,
+    so the model can read the message and correct itself rather than die."""
     def guard(fn, *a):
         try:
             return fn(*a)

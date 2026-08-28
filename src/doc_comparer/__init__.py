@@ -1,24 +1,11 @@
 """Document Comparer — a parent LangGraph whose nodes are deep agents.
 
-Three layers, and the directories say which is which:
+Seven modules beside this one: config, corpus, skills, model, agent, graph,
+renderer. `agents/<name>/` holds everything one agent is. `app.py` is the front
+end and `draw.py` draws the flow; both live at the repo root.
 
-    core/      the shared modules this project owns — model, tracing, the
-               skills library, streaming. The plumbing around a run, not the
-               agent harness: that is deepagents, in the lockfile. Names no
-               agent.
-    agents/    one directory per agent, each holding everything that agent is:
-               its prompts, its globs, its tools, its skills, its subagents.
-    the rest   orchestration — config.py assembles the merged config, state.py
-               says what crosses a stage boundary, graph.py wires the stages,
-               io/ shows a run, shared/ holds what two agents both need.
-
-`apps/cli.py` and `app.py` are the two front ends; both drive the
-same flow. `io/mermaid.py` draws the graph from the same config, without running
-anything.
-
-Exported here is the surface a front end needs. An agent's own tools, middleware
-and prompts are deliberately NOT exported: they belong to that agent, and the
-graph reaches every agent through `agents/registry.py` instead.
+Exported here is the surface those two need. An agent's own tools and prompts
+are deliberately not exported: they belong to that agent.
 """
 
 from __future__ import annotations
