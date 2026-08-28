@@ -1,0 +1,12 @@
+# The name deepagents delegates to — keep the hyphen. The directory is
+# `doc_analyst` so it can be imported; this is what the model calls, and it is
+# the authoritative one.
+name: doc-analyst
+
+description: >
+  Reads ONE document and answers a fixed list of questions about it, writing
+  structured notes to the scratchpad. Use one per document, in parallel. The
+  task description must name the document, list the questions, and give the
+  output path.
+
+skills: [document-triage, evidence-citations]

@@ -43,3 +43,7 @@ docs/
 *.swp
 .vscode/*
 !.vscode/settings.json
+
+# --- Refactor brief ----------------------------------------------------------
+# One-off instructions for the restructure, not part of the project.
+REFACTOR_PROMPT.md

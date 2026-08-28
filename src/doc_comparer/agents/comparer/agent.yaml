@@ -1,0 +1,22 @@
+# --- Stage: compare (phases 1-3) ---------------------------------------------
+# `reads` and `writes` are the contract between stages. A stage is invoked with
+# only the scratchpad files its `reads` globs select, and only the files its
+# `writes` globs claim are handed to the next stage. Messages are never passed
+# between stages: the scratchpad is the handoff.
+#
+# `skills` names folders in this agent's skills/, or in shared/skills/. Each
+# one's name and description go into this agent's system prompt; the body is
+# read on demand, so a long procedure costs two lines of context until it is
+# actually used.
+
+reads: []
+writes: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
+skills: [document-triage, handoff-notes]
+
+# model:            # optional per-agent override, merged over config.yaml model:
+
+# Subagents: this agent's own, not a shared pool. One directory name per entry,
+# under subagents/. A subagent inherits its parent's tools and scratchpad, but
+# not its conversation. `skills:` works the same as it does for an agent, and is
+# scoped the same way: a subagent sees only the skills its subagent.yaml names.
+subagents: [doc_analyst]

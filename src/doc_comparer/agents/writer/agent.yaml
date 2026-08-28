@@ -1,0 +1,14 @@
+# --- Stage: write (phase 4) --------------------------------------------------
+# `reads` is exactly what the comparer contracted to write. `report` names the
+# file the flow lifts into parent state when this stage finishes — it is what
+# the front ends save as COMPARISON.md.
+
+reads: ["/survey.md", "/questions.md", "/notes/*", "/handoff.md"]
+writes: ["/COMPARISON.md"]
+report: /COMPARISON.md
+skills: [comparison-report, evidence-citations]
+
+# model:            # optional per-agent override, merged over config.yaml model:
+
+# One directory name per subagent, under subagents/. This agent spawns none.
+subagents: []

@@ -1,0 +1,75 @@
+# =============================================================================
+# Document Comparer — global configuration
+# =============================================================================
+# Everything that is not an agent. What each agent is lives beside its prompts,
+# in src/doc_comparer/agents/<name>/agent.yaml.
+# ${VAR} and ${VAR:-default} are substituted from the environment at load time.
+# =============================================================================
+
+# --- Model -------------------------------------------------------------------
+# provider: databricks | azure_openai
+model:
+  provider: ${MODEL_PROVIDER:-databricks}
+  # No temperature or max_tokens: left at each model's defaults. Reasoning
+  # models reject an explicit temperature, and the endpoint name does not say
+  # which you have. Pin them in harness/model.py if you ever need to.
+
+  # Used when provider is `databricks`.
+  # Auth: DATABRICKS_HOST + DATABRICKS_TOKEN, or ambient inside a notebook.
+  databricks:
+    endpoint: ${DATABRICKS_ENDPOINT:-databricks-claude-sonnet-4-5}
+
+  # Used when provider is `azure_openai`.
+  # Auth: AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT
+  azure_openai:
+    deployment: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
+    api_version: ${AZURE_OPENAI_API_VERSION:-2024-10-21}
+    # Optional. Names the model behind the deployment, which Azure otherwise
+    # never reveals — deployment names are arbitrary. Used when it starts with
+    # a known family (gpt-5, o1, o3, o4); set it explicitly for a deployment
+    # named something like `prod-v2`. Lets langchain apply model-specific
+    # request rules, and labels the model correctly in LangSmith traces.
+    model: ${AZURE_OPENAI_MODEL:-}
+
+# --- Documents ---------------------------------------------------------------
+# The folder itself is asked for when you run apps/cli.py; these are the limits.
+docs:
+  max_page_chars: 4000      # per page, before truncation
+  max_read_pages: 25        # per read_document call
+  max_results: 60           # per search
+
+# --- Run ---------------------------------------------------------------------
+run:
+  recursion_limit: 200
+  show_thinking: true
+  truncate: 200
+
+# --- Human review (Streamlit only) -------------------------------------------
+# Pauses the flow after each stage so a human can approve, edit the files, or
+# send it back. apps/cli.py turns this off — a terminal run has nobody to ask.
+review:
+  enabled: true
+  revision_prompt: |
+    ## Revision requested
+    A human reviewed your previous output and asked for changes. Your previous
+    files are in the scratchpad — read them, then revise them in place. Do not
+    start over unless the feedback says the framing itself is wrong.
+
+    Feedback:
+    {comments}
+
+    Address every point. Where you disagree, write that in the file rather than
+    ignoring it.
+
+# --- LangSmith (off until you have it) ---------------------------------------
+langsmith:
+  enabled: ${LANGSMITH_ENABLED:-false}
+  project: ${LANGSMITH_PROJECT:-doc-comparer}
+
+# =============================================================================
+# The run's ask, shown to every stage under "## This run".
+# =============================================================================
+
+question: |
+  Compare the documents in the corpus. Survey them, frame the questions worth
+  comparing them on, read each one, and produce /COMPARISON.md.
