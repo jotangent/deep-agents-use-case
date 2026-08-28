@@ -51,7 +51,6 @@ from doc_comparer.graph import GATES, STAGES, stage_names
 
 # The diagram belongs beside the README that embeds it, not beside this script.
 DEFAULT_STEM = REPO_ROOT / "flow"
-IMAGE_FORMATS = ("png", "svg", "pdf")
 
 
 def _esc(text: str) -> str:
@@ -174,7 +173,7 @@ def _mermaid_cli() -> list[str] | None:
 
 def render_image(diagram: str, out: Path, *, scale: int = 3,
                  background: str = "white") -> None:
-    """Rasterise Mermaid source to png/svg/pdf via mermaid-cli.
+    """Rasterise Mermaid source to png/svg via mermaid-cli.
 
     scale=3 because the default 1x is a blurry thumbnail once the diagram has
     more than a couple of stages; a white background because a transparent PNG
@@ -203,51 +202,32 @@ def render_image(diagram: str, out: Path, *, scale: int = 3,
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
-        description=__doc__.splitlines()[0],
-        epilog="With no format flag it writes Mermaid source (flow.mmd) and prints it.",
-    )
-    ap.add_argument("-c", "--config", default=None,
-                    help="config.yaml to read (default: the one at the repo root)")
-    ap.add_argument("-o", "--out", default=None,
-                    help="where to write it (default: flow.<format> at the repo root)")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     fmt = ap.add_mutually_exclusive_group()
     fmt.add_argument("--png", dest="format", action="store_const", const="png",
                      help="render a PNG (needs Node: uses mmdc, else npx)")
     fmt.add_argument("--svg", dest="format", action="store_const", const="svg",
                      help="render an SVG — scales without going fuzzy")
-    fmt.add_argument("--pdf", dest="format", action="store_const", const="pdf",
-                     help="render a PDF")
-    ap.add_argument("--scale", type=int, default=3,
-                    help="pixel density for --png (default: 3)")
-    ap.add_argument("--stdout", action="store_true",
-                    help="print the Mermaid source and write nothing")
     ap.set_defaults(format="mmd")
     args = ap.parse_args(argv)
 
     try:
-        cfg = load_config(args.config) if args.config else load_config()
+        cfg = load_config()
     except Exception as e:  # noqa: BLE001
         print(f"Config error: {e}", file=sys.stderr)
         return 2
 
     diagram = render(cfg)
-    if args.stdout:
+    out = DEFAULT_STEM.with_suffix(f".{args.format}")
+    if args.format == "mmd":
+        out.write_text(diagram, encoding="utf-8")
         print(diagram, end="")
-        return 0
-
-    out = Path(args.out) if args.out else DEFAULT_STEM.with_suffix(f".{args.format}")
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    if args.format in IMAGE_FORMATS:
+    else:
         try:
-            render_image(diagram, out, scale=args.scale)
+            render_image(diagram, out)
         except RuntimeError as e:
             print(f"{e}", file=sys.stderr)
             return 1
-    else:
-        out.write_text(diagram, encoding="utf-8")
-        print(diagram, end="")
 
     print(f"\n-> {out}", file=sys.stderr)
     return 0
