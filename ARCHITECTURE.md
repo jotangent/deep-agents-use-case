@@ -59,9 +59,9 @@ flowchart TD
 work_task01/
 ├── config.yaml           model, docs, run, review, langsmith, question
 ├── langgraph.json        the graphs LangGraph Studio can open
+├── app.py                the Streamlit interface — streamlit run app.py
 │
 ├── apps/
-│   ├── streamlit_app.py  the Streamlit interface
 │   └── cli.py            the same run as a terminal script
 │
 ├── src/doc_comparer/
@@ -119,7 +119,8 @@ An **agent is a directory**. Everything the `comparer` is lives in
 including the files it does not use, because a missing `tools.py` would make
 "has this agent got private tools?" a question you answer by grepping, and an
 empty `TOOLS` list makes it a file you open. The rest of the package is
-mechanism that names no agent; `apps/` holds two interfaces onto the same run.
+mechanism that names no agent; `app.py` and `apps/cli.py` are two interfaces
+onto the same run.
 
 ### The one idea worth understanding
 
@@ -151,7 +152,7 @@ Not two, once the agents got their own directories — and the directories say
 which is which:
 
 ```
-              interfaces        apps/cli.py        apps/streamlit_app.py
+              interfaces        apps/cli.py            app.py
                                      \                    /
               orchestration     graph.py · state.py · config.py · io/
                                      \                    /
@@ -188,7 +189,7 @@ Sections, in file order:
 | `model` | `provider` (`databricks` \| `azure_openai`) plus one block per provider — a Databricks serving-endpoint name, or an Azure deployment/api-version/model. |
 | `docs` | Corpus limits: `max_page_chars` (4000), `max_read_pages` (25 per `read_document` call), `max_results` (60 per search). |
 | `run` | `recursion_limit` (200 — LangGraph's default of 25 is far too low here), `show_thinking`, `truncate`. |
-| `review` | `enabled`, and the `revision_prompt` a stage is given when a human sends it back. Honoured by `apps/streamlit_app.py`; `apps/cli.py` forces it off. |
+| `review` | `enabled`, and the `revision_prompt` a stage is given when a human sends it back. Honoured by `app.py`; `apps/cli.py` forces it off. |
 | `langsmith` | `enabled` and `project`. Off by default. |
 | `question` | The run's ask, shown to every stage under `## This run`. |
 
@@ -245,7 +246,7 @@ beside itself in `apps/`, which is what `doc_comparer.paths.REPO_ROOT` is for.
 Its second line after `load_config()` is `cfg["review"]["enabled"] = False`, and
 the banner says so. A terminal script has nobody to show a review panel to, and
 without that line it would hang on the first `interrupt()` with no indication of
-why. The gates are a `streamlit_app.py` feature; this is where that is decided.
+why. The gates are an `app.py` feature; this is where that is decided.
 
 The report is pulled out of the **final parent state**, not off disk and not out
 of any agent's return value — `final["files"]["/COMPARISON.md"]`. If that key is
@@ -255,10 +256,10 @@ hold, which is the difference between a debuggable failure and a silent one.
 Exit codes: `0` success or user quit, `1` run failed or no report, `2` config
 error, `130` Ctrl-C.
 
-### `apps/streamlit_app.py` — 599 lines, the Streamlit interface
+### `app.py` — 599 lines, the Streamlit interface
 
 ```bash
-streamlit run apps/streamlit_app.py
+streamlit run app.py
 ```
 
 Same config, same package, same flow as `apps/cli.py`. Two things differ: where the

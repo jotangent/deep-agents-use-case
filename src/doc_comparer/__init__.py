@@ -10,7 +10,7 @@ Three layers, and the directories say which is which:
                says what crosses a stage boundary, graph.py wires the stages,
                io/ shows a run, shared/ holds what two agents both need.
 
-`apps/cli.py` and `apps/streamlit_app.py` are the two front ends; both drive the
+`apps/cli.py` and `app.py` are the two front ends; both drive the
 same flow. `io/mermaid.py` draws the graph from the same config, without running
 anything.
 

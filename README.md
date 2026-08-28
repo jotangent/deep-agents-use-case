@@ -13,7 +13,7 @@ the shape of the run is readable in one place.
 
 ```
 config.yaml                model, docs, run, review, langsmith, question   TUNE FREELY
-apps/streamlit_app.py      Streamlit front end — the one with the gates     START HERE
+app.py                     Streamlit front end — the one with the gates      START HERE
 apps/cli.py                the same run as a terminal script, straight through
 src/doc_comparer/
   agents/<name>/           ONE DIRECTORY PER AGENT                        TUNE FREELY
@@ -45,7 +45,7 @@ Three layers, and the directories say which is which:
 |---|---|---|
 | Runtime harness | `deepagents`, in the lockfile | The agent loop, the scratchpad, subagent delegation, `SkillsMiddleware`. Not ours. |
 | Per-agent harness | `agents/<name>/` | Everything one agent is. Same eight entries for every agent, whether or not each is used. |
-| Orchestration | `graph.py`, `state.py`, `harness/`, `apps/` | What runs the agents, in what order, and how you watch it. Names no agent. |
+| Orchestration | `graph.py`, `state.py`, `harness/`, `app.py`, `apps/cli.py` | What runs the agents, in what order, and how you watch it. Names no agent. |
 
 ## The flow
 
@@ -99,7 +99,7 @@ picks up after `compare` without re-reading a single PDF.
 ```bash
 pip install -e .            # or: uv pip install -e .
 cp .env.example .env        # then fill in your provider credentials
-streamlit run apps/streamlit_app.py
+streamlit run app.py
 ```
 
 The editable install is not optional: the package lives under `src/`, so

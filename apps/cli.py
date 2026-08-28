@@ -49,7 +49,7 @@ def main() -> int:
         print(f"Config error: {e}", file=sys.stderr)
         return 2
 
-    cfg["review"]["enabled"] = False   # gates are a streamlit_app.py feature
+    cfg["review"]["enabled"] = False   # gates are an app.py feature
 
     corpus = ask_for_corpus(cfg.get("docs") or {})
     if corpus is None:
@@ -64,7 +64,7 @@ def main() -> int:
     print(f"flow      {' → '.join(stage_names())}")
     print(f"tracing   {tracing}")
     print(f"review    off — the terminal run is straight through (use "
-          f"apps/streamlit_app.py for review gates)\n{'─' * 66}")
+          f"app.py for review gates)\n{'─' * 66}")
     print(corpus.listing())
 
     try:

@@ -1,7 +1,7 @@
 """Document Comparer — Streamlit front end.
 
     pip install -e .        # once
-    streamlit run apps/streamlit_app.py
+    streamlit run app.py
 
 Same flow, same config, same doc_comparer package as apps/cli.py. The
 only thing that changes is where the run is watched: Renderer already accepts
