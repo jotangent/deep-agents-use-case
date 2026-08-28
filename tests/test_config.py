@@ -3,7 +3,7 @@
     pytest -q tests/test_config.py
 
 The config arrives in pieces — config.yaml plus one directory per agent — and
-has to leave as one merged dict of a fixed shape, because graph.py, the diagram
+has to leave as one merged dict of a fixed shape, because flow.py, the diagram
 and the app all read that shape and nothing else. These cover the assembly, the
 validation that catches a typo before a provider is contacted, and the Azure
 rules the `model:` block feeds.

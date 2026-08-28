@@ -27,7 +27,8 @@ from doc_comparer import (
     AGENTS, Corpus, FlowState, Renderer, build_flow, file_merge, load_config,
     pending_review, run_flow, select, stage_names, stream,
 )
-from doc_comparer.graph import deep_node, ingest_node
+from doc_comparer.flow import ingest_node
+from doc_comparer.nodes import deep_node
 from doc_comparer.skills import is_mounted
 
 from tests.helpers import (
@@ -209,7 +210,7 @@ def test_writer_receives_exactly_its_reads_and_nothing_more(corpus, cfg):
                                            "writer": recorder})
 
     # Capture what the write node was handed by wrapping select at the seam.
-    import doc_comparer.graph as flowmod
+    import doc_comparer.nodes as flowmod
     real_select = flowmod.select
     handed = []
 
@@ -408,7 +409,7 @@ def test_an_edit_reaches_the_writer(corpus, gated_cfg):
     flow = build_flow(gated_cfg, corpus, models=scripted())
     start(flow, "r-edit")
 
-    import doc_comparer.graph as flowmod
+    import doc_comparer.nodes as flowmod
     real_select, handed = flowmod.select, []
 
     def spy(files, globs):
@@ -481,7 +482,7 @@ def test_a_revising_stage_can_see_its_own_previous_output(corpus, gated_cfg):
     comparer.turns = []
     flow = build_flow(gated_cfg, corpus, models=scripted(comparer=comparer))
 
-    import doc_comparer.graph as flowmod
+    import doc_comparer.nodes as flowmod
     real_select, handed = flowmod.select, []
 
     def spy(files, globs):

@@ -8,7 +8,7 @@
     python draw.py --png -o docs/architecture.png
 
 No model, no provider, no PDFs, no compiled graph — it takes the stage order
-from `doc_comparer.graph.STAGES`, the same list `build_flow` wires, and
+from `doc_comparer.flow.STAGES`, the same list `build_flow` wires, and
 everything inside a stage from the same config the run reads. That is the
 point: the diagram is derived from the sources of truth, so it cannot drift
 from them, and it costs nothing to regenerate after an edit.
@@ -47,7 +47,7 @@ import tempfile
 from pathlib import Path
 
 from doc_comparer.config import REPO_ROOT, load_config
-from doc_comparer.graph import GATES, STAGES, stage_names
+from doc_comparer.flow import GATES, STAGES, stage_names
 
 # The diagram belongs beside the README that embeds it, not beside this script.
 DEFAULT_STEM = REPO_ROOT / "flow"

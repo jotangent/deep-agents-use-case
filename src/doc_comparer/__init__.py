@@ -1,7 +1,7 @@
 """Document Comparer — a parent LangGraph whose nodes are deep agents.
 
-Seven modules beside this one: config, corpus, skills, model, agent, graph,
-renderer. `agents/<name>/` holds everything one agent is. `app.py` is the front
+Seven modules beside this one: config, corpus, skills, model, agent, nodes,
+flow, renderer. `agents/<name>/` holds everything one agent is. `app.py` is the front
 end and `draw.py` draws the flow; both live at the repo root.
 
 Exported here is the surface those two need. An agent's own tools and prompts
@@ -11,9 +11,9 @@ are deliberately not exported: they belong to that agent.
 from __future__ import annotations
 
 from .agent import AGENTS, build_agent
-from .graph import (
-    GATES, STAGES, FlowState, build_flow, file_merge, pending_review, run,
-    run_flow, select, stage_names, stream,
+from .flow import GATES, STAGES, build_flow, run_flow, stage_names
+from .nodes import (
+    FlowState, file_merge, pending_review, run, select, stream,
 )
 from .config import load_config, setup_langsmith
 from .corpus import Corpus
