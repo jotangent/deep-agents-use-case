@@ -57,53 +57,89 @@ flowchart TD
 
 ```
 work_task01/
-├── agent_config.yaml     all of the behaviour: prompts, subagents, skills, limits
-├── app.py                the Streamlit interface
-├── main.py               the same run as a terminal script
+├── config.yaml           model, docs, run, review, langsmith, question
+├── langgraph.json        the graphs LangGraph Studio can open
 │
-├── doc_comparer/         the mechanism — how any agents run
-│   ├── __init__.py       the public surface
-│   ├── config.py         loads and validates agent_config.yaml
-│   ├── corpus.py         PDFs → pages in memory → three read-only tools
-│   ├── skills.py         skills/*/SKILL.md → per-agent scratchpad mounts
-│   ├── agent.py          model, tracing, build one deep agent, stream any graph
-│   ├── flow.py           the parent StateGraph and its stage contract
-│   └── renderer.py       the live view of plans, tools and delegations
+├── apps/
+│   ├── streamlit_app.py  the Streamlit interface
+│   └── cli.py            the same run as a terminal script
 │
-├── skills/               procedural knowledge, granted per agent
-│   ├── document-triage/SKILL.md
-│   ├── evidence-citations/SKILL.md
-│   ├── handoff-notes/SKILL.md
-│   └── comparison-report/SKILL.md
+├── src/doc_comparer/
+│   ├── agents/           ONE DIRECTORY PER AGENT — everything that agent is
+│   │   ├── __init__.py   skill_files(), the Studio inputs helper
+│   │   ├── registry.py   AGENTS: name -> build callable
+│   │   ├── comparer/
+│   │   │   ├── __init__.py       build(cfg, corpus, *, model, library)
+│   │   │   ├── agent.yaml        reads/writes globs, skills, subagent dirs
+│   │   │   ├── prompt.md         its system prompt
+│   │   │   ├── task.md           its task prompt
+│   │   │   ├── tools.py          TOOLS — private to this agent
+│   │   │   ├── middleware.py     MIDDLEWARE — private to this agent
+│   │   │   ├── skills/           document-triage/, handoff-notes/
+│   │   │   └── subagents/doc_analyst/
+│   │   │       ├── subagent.yaml name, description, skills
+│   │   │       ├── prompt.md     its system prompt
+│   │   │       ├── tools.py      TOOLS — private to this subagent
+│   │   │       └── skills/       (empty — it uses its owners')
+│   │   └── writer/       the identical file set: agent.yaml, prompt.md,
+│   │                     task.md, tools.py, middleware.py, skills/, subagents/
+│   │
+│   ├── harness/          the reusable harness — names no agent
+│   │   ├── model.py      make_model, the Azure deployment-name rule
+│   │   ├── tracing.py    setup_langsmith
+│   │   ├── skills.py     every skills/ root → per-agent scratchpad mounts
+│   │   └── stream.py     stream any graph, run one bare agent
+│   │
+│   ├── shared/           what more than one agent needs
+│   │   ├── tools/corpus.py   PDFs → pages in memory → three read-only tools
+│   │   └── skills/evidence-citations/SKILL.md
+│   │
+│   ├── config.py         assembles config.yaml + every agent.yaml into one dict
+│   ├── paths.py          every __file__-relative constant, resolved once
+│   ├── state.py          FlowState, the scratchpad reducer, the glob select
+│   ├── graph.py          the parent StateGraph and its stage contract
+│   └── io/
+│       ├── renderer.py   the live view of plans, tools and delegations
+│       └── mermaid.py    draws the diagram above from the same config
 │
+├── tests/unit/ agents/ graph/   82 tests, no model or workspace
 ├── sample_docs/          a realistic corpus to point a run at   (gitignored)
 ├── COMPARISON.md         the report the last run wrote          (gitignored)
+├── flow.mmd / .png / .svg  the diagram, regenerated from the config
 ├── .env                  provider credentials                   (gitignored)
 ├── .env.example          the committed template for it
 ├── requirements.txt      dependencies, annotated with why each is there
-├── pyproject.toml        package metadata and the dependency set
+├── pyproject.toml        package metadata, the src layout, pytest config
 ├── README.md             what it does and how to run it
 └── ARCHITECTURE.md       this file
 ```
 
-`agent_config.yaml` and `skills/` are the **behaviour**; `doc_comparer/` is the
-**mechanism**; `app.py` and `main.py` are two interfaces onto the same run. That
-split is the whole design.
+An **agent is a directory**. Everything the `comparer` is lives in
+`agents/comparer/`, and the `writer` has the identical file set beside it —
+including the files it does not use, because a missing `tools.py` would make
+"has this agent got private tools?" a question you answer by grepping, and an
+empty `TOOLS` list makes it a file you open. The rest of the package is
+mechanism that names no agent; `apps/` holds two interfaces onto the same run.
 
 ### The one idea worth understanding
 
 **Behaviour is data; mechanism is code.** What each stage *is* is declared in
-`agent_config.yaml` and in `skills/`; how any stage runs is the package:
+its own directory; how any stage runs is the rest of the package:
 
 | Declared | Where | The package's role |
 |---|---|---|
-| What each stage is told to do | `agents.<role>.system_prompt` | passes it through |
-| Which files cross each stage boundary | `reads` / `writes` globs | filters by them |
-| Which procedures each agent can consult | `skills:` + `skills/` | mounts them |
-| Which subagents a stage may spawn | `agents.<role>.subagents` | hands them to deepagents |
+| What each stage is told to do | `agents/<role>/prompt.md` | passes it through |
+| Which files cross each stage boundary | `agent.yaml` `reads` / `writes` | filters by them |
+| Which procedures each agent can consult | `agent.yaml` `skills:` + `agents/<role>/skills/` | mounts them |
+| Which subagents a stage may spawn | `agents/<role>/subagents/` | hands them to deepagents |
+
+`config.py` merges all of that into one dict of exactly the shape the single
+pre-split `agent_config.yaml` used to produce, which is what lets the graph, the
+diagram and both front ends stay indifferent to how many files it took to
+build.
 
 The one thing the config does **not** declare is the graph. `build_flow()` in
-`doc_comparer/flow.py` writes out the nodes and edges by hand, so the shape of
+`doc_comparer/graph.py` writes out the nodes and edges by hand, so the shape of
 the run is readable in one place and a fan-out, a loop or a conditional edge is
 an edit there rather than a config feature nobody has designed yet. Granting a
 skill, adding a subagent, or changing the report's shape is still an edit to
@@ -111,23 +147,39 @@ YAML or Markdown alone.
 
 ### Three layers
 
+Not two, once the agents got their own directories — and the directories say
+which is which:
+
 ```
-                interfaces          main.py            app.py
-                                        \               /
-                behaviour        agent_config.yaml  +  skills/*/SKILL.md
-                                        \               /
-                mechanism             doc_comparer/  (7 modules)
+              interfaces        apps/cli.py        apps/streamlit_app.py
+                                     \                    /
+              orchestration     graph.py · state.py · config.py · io/
+                                     \                    /
+              per-agent         agents/comparer/    agents/writer/
+              harness           prompt.md · agent.yaml · tools.py ·
+                                middleware.py · skills/ · subagents/
+                                     \                    /
+              runtime           harness/  (model, tracing, skills, stream)
+              harness                          +
+                                deepagents  (the agent loop, in the lockfile)
 ```
+
+| Layer | Owns | Changes when |
+|---|---|---|
+| Runtime harness | the agent loop, the scratchpad, delegation, `SkillsMiddleware` | you upgrade deepagents, or change how *every* agent is built |
+| Per-agent harness | one agent's prompts, globs, tools, middleware, skills, subagents | you change what one agent does |
+| Orchestration | the graph shape, the stage contract, the gates, the front ends | you add, reorder or branch a stage |
 
 ---
 
 ## 2. Root files
 
-### `agent_config.yaml` — 262 lines, all of the behaviour
+### `config.yaml` — 74 lines, everything that is not an agent
 
-The single source of truth for what the agents do. Loaded by `config.py`, which
-substitutes `${VAR}` and `${VAR:-default}` from the environment before parsing
-the result.
+Loaded by `config.py`, which substitutes `${VAR}` and `${VAR:-default}` from the
+environment before parsing the result. What each agent is lives beside its
+prompts, in `agents/<name>/agent.yaml`; this file holds what is true of the
+whole run.
 
 Sections, in file order:
 
@@ -136,11 +188,26 @@ Sections, in file order:
 | `model` | `provider` (`databricks` \| `azure_openai`) plus one block per provider — a Databricks serving-endpoint name, or an Azure deployment/api-version/model. |
 | `docs` | Corpus limits: `max_page_chars` (4000), `max_read_pages` (25 per `read_document` call), `max_results` (60 per search). |
 | `run` | `recursion_limit` (200 — LangGraph's default of 25 is far too low here), `show_thinking`, `truncate`. |
-| `review` | `enabled`, and the `revision_prompt` a stage is given when a human sends it back. Honoured by `app.py`; `main.py` forces it off. |
+| `review` | `enabled`, and the `revision_prompt` a stage is given when a human sends it back. Honoured by `apps/streamlit_app.py`; `apps/cli.py` forces it off. |
 | `langsmith` | `enabled` and `project`. Off by default. |
-| `agents` | One entry per stage. Each has `reads`, `writes`, `subagents`, `skills`, `system_prompt`, `task_prompt`, optionally `report` and a `model` override. |
-| `agents.<role>.subagents` | The subagents *that* agent may spawn, written inline. Each has `name`, `description`, `system_prompt`, `skills`. No shared pool: a subagent belongs to one agent. |
 | `question` | The run's ask, shown to every stage under `## This run`. |
+
+### `agents/<name>/agent.yaml` — what one agent is
+
+| Key | Contents |
+|---|---|
+| `reads` / `writes` | The stage contract, as scratchpad globs. |
+| `skills` | Names of skills, resolved against every `skills/` root at load time. |
+| `report` | Optional. The file the flow lifts into parent state — `writer` only. |
+| `model` | Optional. Merged over `config.yaml`'s `model:` block. |
+| `subagents` | Directory names under this agent's `subagents/`. |
+
+The prose is beside it: `prompt.md` is the system prompt, `task.md` the task
+prompt the stage is invoked with. Each subagent gets the same treatment one
+level down — `subagents/<dir>/subagent.yaml` (`name`, `description`, `skills`)
+plus its own `prompt.md`. The directory name has to be importable
+(`doc_analyst`); `subagent.yaml`'s `name:` is what the model calls
+(`doc-analyst`), and it is the authoritative one.
 
 Two conventions carry most of the design:
 
@@ -153,31 +220,32 @@ Two conventions carry most of the design:
   only the keys it wants to change — e.g. a cheap model for surveying and an
   expensive one for writing.
 - **`review.revision_prompt` is behaviour, not mechanism.** What a stage is told
-  when a human sends it back is a prompt in the YAML with a `{comments}`
-  placeholder, edited like any other prompt. `flow.py` only substitutes and
+  when a human sends it back is a prompt in `config.yaml` with a `{comments}`
+  placeholder, edited like any other prompt. `graph.py` only substitutes and
   prepends it.
 
 **Deliberately absent:** `temperature` and `max_tokens`. Reasoning models reject
 an explicit temperature on both providers, and an endpoint or deployment name
 does not reveal which kind you have. Both are left at the model's own defaults;
-pin them in `doc_comparer/agent.py` if you ever need to.
+pin them in `doc_comparer/harness/model.py` if you ever need to.
 
-### `main.py` — 94 lines, the terminal interface
+### `apps/cli.py` — 96 lines, the terminal interface
 
 ```bash
-python main.py
+python apps/cli.py
 ```
 
 `ask_for_corpus()` loops on `input()` until it gets a folder that yields a
 readable `Corpus`, treating blank input, EOF and Ctrl-C as "leaving". `main()`
 then loads the config, prints a banner (document count, provider, the flow's
 stage names, tracing status, the corpus listing), builds the flow, streams it
-through a `Renderer`, and writes `COMPARISON.md` next to itself.
+through a `Renderer`, and writes `COMPARISON.md` at the **repo root** — not
+beside itself in `apps/`, which is what `doc_comparer.paths.REPO_ROOT` is for.
 
 Its second line after `load_config()` is `cfg["review"]["enabled"] = False`, and
 the banner says so. A terminal script has nobody to show a review panel to, and
 without that line it would hang on the first `interrupt()` with no indication of
-why. The gates are an `app.py` feature; this is where that is decided.
+why. The gates are a `streamlit_app.py` feature; this is where that is decided.
 
 The report is pulled out of the **final parent state**, not off disk and not out
 of any agent's return value — `final["files"]["/COMPARISON.md"]`. If that key is
@@ -187,13 +255,13 @@ hold, which is the difference between a debuggable failure and a silent one.
 Exit codes: `0` success or user quit, `1` run failed or no report, `2` config
 error, `130` Ctrl-C.
 
-### `app.py` — 596 lines, the Streamlit interface
+### `apps/streamlit_app.py` — 599 lines, the Streamlit interface
 
 ```bash
-streamlit run app.py
+streamlit run apps/streamlit_app.py
 ```
 
-Same config, same package, same flow as `main.py`. Two things differ: where the
+Same config, same package, same flow as `apps/cli.py`. Two things differ: where the
 run is watched, and that this is the interface with a human in front of it, so
 it is the one that honours the review gates.
 
@@ -300,17 +368,31 @@ that the human then sends back for revision.
 ### `pyproject.toml` / `requirements.txt` / `uv.lock`
 
 `pyproject.toml` declares the package metadata and dependencies for `uv` /
-`pip install -e .`; `uv.lock` is the resolved lockfile. `requirements.txt` is the
+`pip install -e .`, the **src layout** (`packages.find where = ["src"]`, plus
+`package-data` so the prompts and skills ship with the package), and pytest's
+`pythonpath` / `testpaths`. The editable install is the documented dev step: the
+package lives under `src/`, so `apps/cli.py` only resolves `doc_comparer` once
+it is installed, and there is deliberately no `sys.path` manipulation in
+`apps/`. `uv.lock` is the resolved lockfile. `requirements.txt` is the
 same dependency set annotated with *why* each entry is there and which ones are
 optional — both provider integrations are listed, and you only need the one your
 `MODEL_PROVIDER` names. Python ≥ 3.11. Pinned against deepagents 0.7.8,
 langchain 1.3, langgraph 1.2.
 
+### `langgraph.json`
+
+Names the graphs LangGraph Studio can open: the parent `flow`, and each agent on
+its own, so a single stage can be debugged without the graph around it. Each
+entry points at a zero-argument factory (`studio_flow`, `studio_build`) because
+Studio calls a factory with no arguments and both `build_flow` and `build` need a
+config and a Corpus; the folder comes from `DOC_FOLDER`. Neither signature
+changed to accommodate it.
+
 ### `.env` / `.env.example`
 
 `.env.example` is the committed template; `.env` is the real one and is
-gitignored. Every variable in the example is one `agent_config.yaml` actually
-substitutes: `MODEL_PROVIDER`, the Databricks host/token/endpoint, the four
+gitignored. Every variable in the example is one `config.yaml` or an `agent.yaml`
+actually substitutes: `MODEL_PROVIDER`, the Databricks host/token/endpoint, the four
 Azure OpenAI values, and the three LangSmith ones. `load_config()` calls
 `load_dotenv(..., override=False)`, so nothing needs exporting and anything
 already exported in your shell wins over the file.
@@ -318,9 +400,10 @@ already exported in your shell wins over the file.
 ### `.gitignore`
 
 Ignores secrets (`.env`, `.env.*` except the example, `.streamlit/secrets.toml`),
-virtualenvs, Python and tool caches, the generated `COMPARISON.md`, and the
-document corpora (`sample_docs/`, `docs/`) — PDFs are inputs, often large and
-often not yours to redistribute.
+virtualenvs, Python and tool caches, the generated `COMPARISON.md`, the document
+corpora (`sample_docs/`, `docs/`) — PDFs are inputs, often large and often not
+yours to redistribute — and `REFACTOR_PROMPT.md`, the one-off brief for the
+restructure.
 
 ### `README.md`
 
@@ -340,58 +423,77 @@ Framework) — kept as a realistic corpus to point a run at. Gitignored.
 
 ---
 
-## 3. `doc_comparer/` — the package
+## 3. `src/doc_comparer/` — the package
 
-Seven modules, ~1050 lines. No module here names a skill or a prompt. Two name a
-stage, both deliberately: `flow.py`, which wires the graph by hand, and
-`config.py`'s backwards-compatible lift, which knows the role name it turns a
-pre-graph config into.
+Orchestration, a reusable harness, and one directory per agent. No module
+outside `agents/` names a stage except `graph.py`, which wires them by hand, and
+that is deliberate.
 
-### `__init__.py` — 35 lines
+### `__init__.py` — 43 lines
 
-A module map in the docstring and a flat re-export of the public names, so both
-interfaces import from `doc_comparer` rather than reaching into submodules.
-Exports `load_config`, `Corpus`, `make_doc_tools`, `Renderer`, `Skill`,
-`load_library`, `mount`, `resolve`, `build_agent`, `run`, `stream`,
-`setup_langsmith`, `skill_files`, `GATES`, `STAGES`, `FlowState`, `build_flow`,
-`file_merge`, `pending_review`, `run_flow`, `select`, `stage_names`.
+A layer map in the docstring and a curated re-export, so both interfaces import
+from `doc_comparer` rather than reaching into submodules. Exports
+`load_config`, `Corpus`, `make_doc_tools`, `Renderer`, `Skill`, `load_library`,
+`mount`, `resolve`, `AGENTS`, `skill_files`, `run`, `stream`, `setup_langsmith`,
+`FlowState`, `file_merge`, `select`, `GATES`, `STAGES`, `build_flow`,
+`pending_review`, `run_flow`, `stage_names`.
 
-### `config.py` — 126 lines
+An agent's own `tools.py`, `middleware.py`, `prompt.md` and `task.md` are
+deliberately **not** exported, and nothing outside `agents/<name>/` imports
+them. The graph reaches every agent through `agents/registry.py`.
 
-**Purpose:** turn `agent_config.yaml` into a validated dict, and fail loudly at
-load time rather than minutes into a paid run.
+### `paths.py` — 19 lines
 
-- `CONFIG_PATH` / `ENV_PATH` — the YAML and the `.env` next to it.
-- `load_config(path, skills_dir)` — calls `load_dotenv` first so credentials are
-  in `os.environ` before substitution, then walks the parsed YAML recursively
-  substituting `${VAR}` and `${VAR:-default}` via the `_ENV` regex, then checks
-  the required top-level keys, then normalises the LangSmith `enabled` flag from
-  any of `1/true/yes/on`, then does the same for `review.enabled` — **defaulting
-  the whole `review:` block when it is absent**, so a config written before the
-  gates existed still loads and still runs straight through — and finally hands
-  off to `_normalize()` with the skill library loaded from `skills_dir`.
+Every `__file__`-relative constant, resolved once: `PACKAGE_DIR`, `REPO_ROOT`,
+`CONFIG_PATH`, `ENV_PATH`, `AGENTS_DIR`, `SHARED_SKILLS_DIR`. They are in one
+place because they are the constants that break silently — a wrong parent count
+does not raise at import time, it resolves to a directory that is not there, and
+surfaces as a missing config or a report written into `apps/`.
+
+### `config.py` — 174 lines
+
+**Purpose:** turn `config.yaml` plus every agent directory into one validated
+dict, and fail loudly at load time rather than minutes into a paid run.
+
+The dict's shape is the invariant the rest of the project rests on. It is
+exactly what the single pre-split `agent_config.yaml` used to produce, key for
+key, which
+is why splitting the file needed no change to `graph.py`, `io/mermaid.py` or
+either front end.
+
+- `load_config(path, skills_roots, *, agents_dir)` — calls `load_dotenv` first so
+  credentials are in `os.environ` before substitution, then walks each parsed
+  YAML recursively substituting `${VAR}` and `${VAR:-default}` via the `_ENV`
+  regex, then reads every `agents/<name>/` with an `agent.yaml` into
+  `cfg["agents"]`, then checks the required top-level keys, then normalises the
+  LangSmith `enabled` flag from any of `1/true/yes/on`, then does the same for
+  `review.enabled` — **defaulting the whole `review:` block when it is absent**,
+  so a config written before the gates existed still loads and still runs
+  straight through — and finally hands off to `_normalize()`. Substitution
+  applies to the YAML files only; the prompts are prose and go in verbatim.
+  `skills_roots` and `agents_dir` are injectable so a test can point the loader
+  at a throwaway tree.
+- `_load_agent` / `_load_subagent` — one directory each. The YAML holds the
+  contract, the prompts are files beside it, and `subagents:` names directories
+  rather than declaring specs, so a subagent cannot be declared in one place and
+  defined in another. A missing prompt file reads as `""`, which `_normalize`
+  then rejects with the agent and the missing key named.
 - `DEFAULT_REVISION_PROMPT` — the floor used only when `review:` names no
   `revision_prompt` of its own, so a stage asked to revise is never handed the
   human's comments with no instruction attached.
-- `_normalize(cfg, library)` — the validation and defaulting pass. It:
-  1. **Lifts the old single-agent shape.** A config from before the graph had one
-     top-level `system_prompt` and a flat `subagents:` list; that is one agent
-     doing every phase, so it becomes a single `comparer` with an empty
-     scratchpad, permissive `writes`, and those subagents as its own. Configs
-     that already have `agents:` are untouched.
-  2. For each agent: requires `system_prompt` and `task_prompt`; defaults
-     `reads` (`[]`), `writes` (`["/*"]`), `subagents` (`[]`), `skills` (`[]`);
-     merges the per-agent `model` override over the top-level block; resolves
-     every named skill.
-  3. For each of that agent's inline subagents: requires `name`, `description`
-     and `system_prompt`; defaults `skills` and resolves the names against the
-     library.
+- `_normalize(cfg, library)` — the validation and defaulting pass. For each
+  agent it requires `system_prompt` and `task_prompt`; defaults `reads` (`[]`),
+  `writes` (`["/*"]`), `subagents` (`[]`), `skills` (`[]`); merges the per-agent
+  `model` override over the top-level block; and resolves every named skill. For
+  each of that agent's subagents it requires `name`, `description` and
+  `system_prompt`, defaults `skills`, and resolves those names too.
 
-Two classes of typo are therefore caught before a provider is ever contacted:
-a malformed subagent and an unknown skill. The stage list is not validated here
-because it is not declared here — it is `STAGES` and the wiring in `flow.py`.
+Three classes of typo are therefore caught before a provider is ever contacted:
+a half-written agent directory, a malformed subagent, and an unknown skill. The
+stage list is not validated here because it is not declared here — it is
+`STAGES` and the wiring in `graph.py`.
 
-### `corpus.py` — 156 lines
+### `shared/tools/corpus.py` — 156 lines
 
 **Purpose:** a folder of PDFs as pages in memory, and the three read-only tools
 that expose them. Pure — no model, no network — so it can be exercised on its
@@ -431,7 +533,7 @@ read an error message and correct itself, but an exception kills the run. The
 docstrings are prompt surface, and say what to call first and when to search
 before reading.
 
-### `skills.py` — 163 lines
+### `harness/skills.py` — 202 lines
 
 **Purpose:** the skills library, and the mount that makes a skill visible to
 exactly one agent.
@@ -443,10 +545,10 @@ each skill's *name and description* in the system prompt and lets the agent
 disclosure**, so a 100-line procedure costs two lines of context until it is
 needed.
 
-- `SKILLS_DIR`, `MOUNT` (`/skills`), `MAX_SUPPORT_BYTES` (64 KB),
-  `SUPPORT_SUFFIXES` — supporting files are mounted alongside `SKILL.md` so a
-  skill can ship a checklist or template; anything binary or larger is skipped,
-  because skills are instructions, not data.
+- `MOUNT` (`/skills`), `MAX_SUPPORT_BYTES` (64 KB), `SUPPORT_SUFFIXES` —
+  supporting files are mounted alongside `SKILL.md` so a skill can ship a
+  checklist or template; anything binary or larger is skipped, because skills are
+  instructions, not data.
 - `@dataclass(frozen=True) Skill` — `name`, `description`, `folder`, `files`
   (relative path → text), `body` (SKILL.md with the frontmatter stripped).
 - `_read_skill(folder)` parses the frontmatter with the `_FRONTMATTER` regex and
@@ -458,8 +560,15 @@ needed.
     `SkillsMiddleware` re-parses the frontmatter out of the backend to build the
     prompt's skill list; mount a stripped body and every skill is silently
     skipped as *"no valid YAML frontmatter found"*.
-- `load_library(folder)` → `{name: Skill}`. A missing folder returns `{}`, not an
-  error: a project with no skills yet is a valid project.
+- `default_roots()` → every place a skill can live: `shared/skills/`, then each
+  `agents/*/skills/`, then each `agents/*/subagents/*/skills/`.
+- `load_library(roots)` → `{name: Skill}`, merged across those roots. `roots`
+  also accepts a single path, which is how a test points it at a throwaway
+  folder. A missing root is skipped, not an error: an agent with no skills of its
+  own still has the folder, and a project with no skills yet is a valid project.
+  A name defined in **two** roots is a hard error naming both paths — a skill
+  belongs to one owner, and silent shadowing is the exact bug that owning a skill
+  per agent is meant to prevent.
 - `resolve(names, library)` → `list[Skill]`, raising with the available names
   listed. Called from `_normalize`, so a typo surfaces at config load.
 - `mount(owned, mount_at)` → the `files` dict an agent is invoked with. `owned`
@@ -481,14 +590,27 @@ needed.
 - `source_path(owner)` → `/skills/<owner>/`, the value passed as deepagents'
   `skills=` source.
 - `is_mounted(path)` → whether a scratchpad path is a mounted skill. Used by
-  `flow.py` to keep the mount out of the checkpoint and by `renderer.py` to keep
-  it out of the activity log — it is an *input* to a stage, not the agent's work.
+  `graph.py` to keep the mount out of the checkpoint and by `io/renderer.py` to
+  keep it out of the activity log — it is an *input* to a stage, not the agent's
+  work.
 
-Adding a skill is a folder plus a name in the YAML. No code.
+**Where a skill lives is who owns it.** A skill used by one agent sits in that
+agent's `skills/`; it is promoted to `shared/skills/` only when a *second agent
+package* needs it. Today that is one skill:
 
-### `agent.py` — 176 lines
+| Skill | Used by | Home |
+|---|---|---|
+| `document-triage` | `comparer` and its own `doc-analyst` | `agents/comparer/skills/` |
+| `handoff-notes` | `comparer` | `agents/comparer/skills/` |
+| `comparison-report` | `writer` | `agents/writer/skills/` |
+| `evidence-citations` | `doc-analyst` **and** `writer` | `shared/skills/` |
 
-**Purpose:** build one deep agent by role, and stream any graph.
+Adding a skill is a folder in an agent's `skills/` plus a name in its
+`agent.yaml`. No code.
+
+### `harness/model.py` — 47 lines and `harness/tracing.py` — 24 lines
+
+**Purpose:** the chat model, and turning tracing on. Neither names an agent.
 
 - `make_model(cfg)` — `ChatDatabricks(model=endpoint)` or
   `AzureChatOpenAI(azure_deployment=..., api_version=..., **_azure_model_name())`.
@@ -502,37 +624,18 @@ Adding a skill is a folder plus a name in the YAML. No code.
   only when it starts with a family langchain has rules for (`gpt-5`, `o1`, `o3`,
   `o4`). `model` is sent in the request body, so a deployment called `prod-v2`
   must not leak into it.
-- `setup_langsmith(cfg)` — sets `LANGSMITH_TRACING` / `LANGSMITH_PROJECT` and
+- `setup_langsmith(cfg)` (in `tracing.py`) — sets `LANGSMITH_TRACING` / `LANGSMITH_PROJECT` and
   returns a one-line status for the banner. Nothing in the package imports
   langsmith or passes callbacks: LangChain auto-instruments from environment
   variables, so turning tracing on is a config change, not a code change.
   Enabled without a key degrades to off and says so, rather than dying. The
   docstring carries the warning that trace payloads include tool outputs — here,
   document text.
-- `skill_files(cfg, role, library)` — the mount for a role **and every subagent
-  it can spawn**, because a subagent inherits the parent's state and cannot mount
-  anything itself. Whoever builds the parent must mount the children's skills.
-- `build_agent(cfg, corpus, model, role, library)` — assembles one
-  `create_deep_agent`:
-  - `model` is injectable — a caller can pass an instance instead of having one
-    built from the provider config.
-  - `tools=make_doc_tools(corpus)`.
-  - `system_prompt` = a generated `# This run` corpus header + the role's
-    `system_prompt`.
-  - `subagents` — each of the role's own inline specs copied, with its `skills:`
-    *list of names* swapped for the one *source path* that holds them, which is
-    the shape deepagents' `SubAgent` spec expects. Subagents get **no `tools` key** on
-    purpose: omitting it makes them inherit the parent's tools, including the
-    scratchpad they need to write notes to.
-  - `skills=[source_path(role)]` — or `None` when the role has none, because an
-    empty source list still prints a Skills System block telling the model to go
-    create some.
-  - `middleware=[TodoListMiddleware()]` — **`write_todos` is opt-in** in
-    deepagents 0.7.x. A bare `create_deep_agent()` gives you the filesystem tools
-    and `task` but *not* `write_todos`, and without it there is no plan to
-    render.
-  - **No checkpointer** — it belongs on the parent flow, which each agent
-    inherits as a subgraph. Passing one to both opens a second namespace.
+
+### `harness/stream.py` — 39 lines
+
+**Purpose:** stream any graph, or one bare agent, through a `Renderer`.
+
 - `stream(graph, inputs, cfg, renderer)` — streams with
   `stream_mode=["updates", "values"]` and **`subgraphs=True`**, which is what
   makes a staged agent's work visible: events from inside a node-invoked agent
@@ -542,11 +645,84 @@ Adding a skill is a folder plus a name in the YAML. No code.
   the flow around it. `files` seeds the scratchpad; pass `skill_files(cfg, role)`
   here or the agent's skills will not be in its prompt.
 
-### `flow.py` — 272 lines
+### `agents/` — one directory per agent
 
-**Purpose:** the parent graph, wired by hand. `ingest` is built in — it is the
-one node that is mechanism rather than behaviour — and the stages after it are
-written out as nodes and edges in `build_flow`.
+`agents/__init__.py` (64 lines) holds only what every agent shares:
+
+- `skill_files(cfg, role, library)` — the mount for a role **and every subagent
+  it can spawn**, because a subagent inherits the parent's state and cannot mount
+  anything itself. Whoever builds the parent must mount the children's skills.
+- `studio_inputs()` — `(cfg, corpus)` for the zero-argument Studio factories.
+
+`agents/registry.py` (15 lines) is `AGENTS`, a dict from name to build callable.
+An explicit dict, not a directory scan: the set of agents the graph can wire is
+worth reading in one line, and a half-written agent directory should not become
+a runnable stage by existing.
+
+#### The uniform agent contract
+
+Every `agents/<name>/__init__.py` exposes exactly one public callable, with the
+same signature:
+
+```python
+def build(cfg: dict, corpus: Corpus, *, model=None, library=None):
+    """Assemble this agent. Returns a compiled deep agent graph."""
+```
+
+It assembles one `create_deep_agent`:
+
+- `model` is injectable — a caller can pass an instance instead of having one
+  built from the provider config.
+- `tools=[*make_doc_tools(corpus), *TOOLS]`, where `TOOLS` is this directory's
+  own `tools.py`.
+- `system_prompt` = a generated `# This run` corpus header + this agent's
+  `prompt.md`.
+- `subagents` — each spec read from this agent's `subagents/` directory, with its
+  `skills:` *list of names* swapped for the one *source path* that holds them,
+  which is the shape deepagents' `SubAgent` spec expects. A subagent gets **no
+  `tools` key** unless its own `tools.py` is non-empty: omitting it makes it
+  inherit the parent's tools, including the scratchpad it needs to write notes
+  to. `tools=[]` would *strip* those rather than add nothing, which is why the
+  key is set conditionally and never passed through empty.
+- `skills=[source_path(role)]` — or `None` when the agent has none, because an
+  empty source list still prints a Skills System block telling the model to go
+  create some.
+- `middleware=[TodoListMiddleware(), *MIDDLEWARE]` — **`write_todos` is opt-in**
+  in deepagents 0.7.x. A bare `create_deep_agent()` gives you the filesystem
+  tools and `task` but *not* `write_todos`, and without it there is no plan to
+  render. `MIDDLEWARE` is this directory's own `middleware.py`.
+- **No checkpointer** — it belongs on the parent flow, which each agent inherits
+  as a subgraph. Passing one to both opens a second namespace.
+
+#### The rule about empty parts
+
+Every agent directory has the same eight entries, and every subagent directory
+the same four, whether or not each is used:
+
+| Entry | If unused |
+|---|---|
+| `__init__.py` | always real — `build()` |
+| `agent.yaml` | always real |
+| `prompt.md` | always real |
+| `task.md` | always real |
+| `tools.py` | `TOOLS: list = []` |
+| `middleware.py` | `MIDDLEWARE: list = []` |
+| `skills/` | `.gitkeep` + a one-line `README.md` |
+| `subagents/` | `.gitkeep` + a one-line `README.md` |
+
+A missing file must never be how you learn an agent has no tools. An explicitly
+empty one is the signal — identical shape everywhere, so you always know where
+to look, and adding a tool later is an edit rather than a new file.
+
+Today `comparer` has real `skills/` and `subagents/`; `writer` has real
+`skills/` and an empty `subagents/`; `doc_analyst` has an empty `skills/`. Both
+`tools.py` and both `middleware.py` are the stubs.
+
+### `state.py` — 49 lines
+
+**Purpose:** what crosses a stage boundary, and the two functions that decide
+it. Apart from `graph.py` because it is the shape of the data, not the wiring: a
+front end can reason about a checkpoint without importing the graph.
 
 - `file_merge(left, right)` — the reducer on the `files` channel. Merges one
   stage's writes into the scratchpad and **treats a `None` value as a delete**,
@@ -564,13 +740,21 @@ written out as nodes and edges in `build_flow`.
   are in there.
 - `select(files, globs)` — the files matching any glob, via `fnmatch`. This one
   function *is* the stage contract.
+
+### `graph.py` — 249 lines
+
+**Purpose:** the parent graph, wired by hand. `ingest` is built in — it is the
+one node that is mechanism rather than behaviour — and the stages after it are
+written out as nodes and edges in `build_flow`.
+
 - `ingest_node(corpus)` — records the folder and each document's page count into
   `stage_notes`. The text itself stays in the closure, never in state.
 - `revisions(state, role)` — the `revise` entries in `state["reviews"]` that
   belong to this role, oldest first. One line, but it is the whole revise
   mechanism: everything else keys off whether this list is empty.
 - `deep_node(role, cfg, corpus, model, library)` — one deep agent as a graph
-  node. It builds the agent, invokes it with a **fresh message list** (task
+  node. It builds the agent by looking `role` up in `AGENTS` — `graph.py` never
+  imports an agent module directly — invokes it with a **fresh message list** (task
   prompt + `## This run` + the question), its mounted skills, and the files its
   `reads` globs select; then returns only the files its `writes` globs claim,
   with mounted skill paths stripped even if a permissive glob would match them.
@@ -614,14 +798,14 @@ written out as nodes and edges in `build_flow`.
 - `stage_names(cfg=None)` → every node in order, which is what a front end
   labels. The gates are listed only when `cfg` says they can actually pause, so
   the breadcrumb matches the run rather than the wiring; no `cfg` means no gates,
-  which is the shape `main.py` prints.
+  which is the shape `apps/cli.py` prints.
 - `build_flow(cfg, corpus, models, checkpointer, library)` — the graph, spelled
   out: `START → ingest → comparer → review_compare → writer → review_report →
   END`, with a conditional edge out of each gate back to the stage it judges.
   Compiles with a `MemorySaver` unless one is passed. The checkpointer goes on
   the parent **only**. `models` maps a role to a model instance, and `library` to
   a skill library, so both can be supplied instead of built — which is how a
-  caller drives the graph without a provider or the real `skills/` folder.
+  caller drives the graph without a provider or the real skills on disk.
 
   The gates are **always wired**; `review.enabled` decides only whether they
   pause. A disabled gate is a no-op node that routes straight on, so the
@@ -630,6 +814,13 @@ written out as nodes and edges in `build_flow`.
 - `run_flow(flow, question, cfg, renderer)` — seeds
   `{question, files, stage_notes, reviews}` and streams. It returns when the flow
   ends *or* when a gate pauses; `pending_review` tells the caller which.
+- `studio_flow()` — a zero-argument wrapper for LangGraph Studio, named in
+  `langgraph.json`. Studio loads a graph by calling a factory with no arguments,
+  and `build_flow` needs a loaded config and a built Corpus, so this reads the
+  config and builds the corpus from `DOC_FOLDER`. `build_flow` itself is
+  unchanged — this is a wrapper, not a signature change. Each agent's
+  `studio_build()` does the same one level down, so an agent can be opened and
+  debugged alone.
 
 **Why the graph is written out rather than read off the config.** A list in YAML
 can only ever describe a straight chain. The moment a stage has to fan out over
@@ -638,8 +829,9 @@ that list becomes a config language for graphs — and LangGraph already is one.
 Keeping the wiring in Python means the shape of the run is readable in one
 place, and a new shape is `add_conditional_edges` rather than new YAML. What
 stays in the config is everything `deep_node` needs to run *a* stage, which is
-why adding one is still an entry in `agents:` plus a node and an edge — node
-building, the reads/writes contract and skill mounting are already per-role.
+why adding one is a directory under `agents/`, a line in `registry.py`, plus a
+node and an edge — node building, the reads/writes contract and skill mounting
+are already per-role.
 
 **Why the scratchpad rather than the message list.** Each stage starts from an
 empty conversation. That keeps every stage's context small, makes the handoff
@@ -656,7 +848,7 @@ review gates are the same mechanism used deliberately rather than in recovery �
 an `interrupt()` is a checkpoint the run waits at, and `Command(resume=...)`
 is the same continuation a crashed run gets.
 
-### `renderer.py` — 122 lines
+### `io/renderer.py` — 122 lines
 
 **Purpose:** watching the agent think. Consumes the `(namespace, mode, payload)`
 events `stream()` produces and prints a readable trace.
@@ -756,8 +948,8 @@ The expensive turn is 8, and note what comes back from it: about twenty lines of
 text. The comparer never sees a page of either PDF from the delegation — that is
 the context isolation being paid for.
 
-`agent_config.yaml` says *"spawn one `doc-analyst` per document, together so they
-run concurrently"*, and that wording is load-bearing: it asks the model to emit
+The comparer's `prompt.md` says *"spawn one `doc-analyst` per document, together
+so they run concurrently"*, and that wording is load-bearing: it asks the model to emit
 both `task` calls in a single response. Two separate turns would serialize them.
 
 ### Loop 2 — `doc-analyst` (one per document, nested)
@@ -848,16 +1040,16 @@ Three isolation mechanisms, and the differences matter:
 The third is the only boundary that can outlive the process. An `interrupt()`
 leaves a checkpoint and returns; what resumes the run is a `Command(resume=...)`
 on the same `thread_id`, which is why the compiled flow and that id are the two
-things `app.py` guards most carefully in `session_state`.
+things the Streamlit app guards most carefully in `session_state`.
 
 The second boundary is the stricter one. The comparer at least receives a return
 value from each analyst. The writer receives **nothing** from the comparer except
 the scratchpad — which is why `/handoff.md` is mandatory rather than nice to
-have, and why `agent_config.yaml` spends a whole prompt section on it.
+have, and why the comparer's `prompt.md` spends a whole section on it.
 
 ### Reading it in the terminal
 
-`renderer.py` maps onto the loop directly, so a live run is legible as turns:
+`io/renderer.py` maps onto the loop directly, so a live run is legible as turns:
 
 ```
 ┌ PLAN ───────────────      write_todos fired; ● ◐ ○ are todo statuses
@@ -893,18 +1085,25 @@ began.
 
 ---
 
-## 5. `skills/` — the library
+## 5. The skills library
 
 Four skills, each a folder with one `SKILL.md`. They hold the *procedural*
 knowledge that used to bloat the prompts: long, referenced occasionally, and
-shared between agents that otherwise have nothing in common.
+shared between agents that otherwise have nothing in common. **A skill lives
+with the agent that uses it**, and moves to `shared/skills/` only when a second
+agent package needs it.
 
-| Skill | Granted to | What it holds |
-|---|---|---|
-| `evidence-citations` | `writer`, `doc-analyst` | The `<doc> p.<n>` format; never cite a page you have not read; the `UNVERIFIED:` prefix; a table separating silence from disagreement; what an extraction failure means. |
-| `document-triage` | `comparer`, `doc-analyst` | Establish issuer / date / status / scope from the front matter; search to locate then read to understand; the vocabulary problem (synonym, actor, obligation verb, heading); budget and what to record as skipped. |
-| `handoff-notes` | `comparer` | Writing for a reader with no memory of you; the four required sections (open disputes, off-topic, extraction gaps, watch out for) and what makes each actionable. |
-| `comparison-report` | `writer` | Settle the disputes before writing; the six report sections; how to build the at-a-glance table; what belongs under Limits. |
+| Skill | Granted to | Lives in | What it holds |
+|---|---|---|---|
+| `evidence-citations` | `writer`, `doc-analyst` | `shared/skills/` | The `<doc> p.<n>` format; never cite a page you have not read; the `UNVERIFIED:` prefix; a table separating silence from disagreement; what an extraction failure means. |
+| `document-triage` | `comparer`, `doc-analyst` | `agents/comparer/skills/` | Establish issuer / date / status / scope from the front matter; search to locate then read to understand; the vocabulary problem (synonym, actor, obligation verb, heading); budget and what to record as skipped. |
+| `handoff-notes` | `comparer` | `agents/comparer/skills/` | Writing for a reader with no memory of you; the four required sections (open disputes, off-topic, extraction gaps, watch out for) and what makes each actionable. |
+| `comparison-report` | `writer` | `agents/writer/skills/` | Settle the disputes before writing; the six report sections; how to build the at-a-glance table; what belongs under Limits. |
+
+`evidence-citations` is the only one in `shared/`, and only because it crosses
+two agent packages: the `writer` and the `comparer`'s `doc-analyst`.
+`document-triage` is used by the `comparer` and by its *own* subagent, which is
+still one owner, so it stays in that agent's folder.
 
 The grants overlap without being identical, which is the point: the writer needs
 citation rules and report structure, the analyst needs citation rules and triage,
@@ -914,9 +1113,11 @@ Each file is frontmatter (`name` matching the folder, `description` written as
 *when to read this*, since the description is all the model sees until it opens
 the file) followed by Markdown instructions.
 
-**To add one:** create `skills/<name>/SKILL.md` with matching frontmatter, then
-add `<name>` to an agent's or subagent's `skills:` list. `load_library()` picks
-it up, `_normalize()` validates the reference, and `skill_files()` mounts it.
+**To add one:** create `agents/<agent>/skills/<name>/SKILL.md` with matching
+frontmatter, then add `<name>` to that agent's `agent.yaml` or a subagent's
+`subagent.yaml`. `load_library()` picks it up from that root, `_normalize()`
+validates the reference, and `skill_files()` mounts it. Defining the same name
+in two roots is a hard error naming both.
 
 ---
 
@@ -924,20 +1125,23 @@ it up, `_normalize()` validates the reference, and `skill_files()` mounts it.
 
 | You want to | Do this |
 |---|---|
-| Change how a stage behaves | Edit its `system_prompt` in `agent_config.yaml`. |
-| Add a procedure an agent consults | Add `skills/<name>/SKILL.md`, name it in that agent's `skills:`. |
-| Add a subagent | Append its spec to that agent's own `subagents:` list. It appears on that agent's `task` tool automatically. |
-| Add a stage | Add an entry to `agents:` with its `reads`/`writes` globs, then add a node, an edge and its name to `STAGES` in `flow.py`. |
-| Give a stage a review gate | Add `GATES[<role>] = "review_<x>"` in `flow.py` plus three lines in `build_flow`: `add_node(gate_node(...))`, the edge in, and `add_conditional_edges(..., gate_route(...))`. What is shown and what is editable come off the config. |
-| Change what a stage is told on a revision | Edit `review.revision_prompt` in `agent_config.yaml`. |
+| Change how a stage behaves | Edit `agents/<role>/prompt.md`. |
+| Add a procedure an agent consults | Add `agents/<role>/skills/<name>/SKILL.md`, name it in that agent's `agent.yaml`. |
+| Give one agent a private tool | Write a `@tool` in `agents/<role>/tools.py` and append it to `TOOLS`. The file is already there and already empty. |
+| Give one agent private middleware | Same, in `agents/<role>/middleware.py`. |
+| Add a subagent | A directory under `agents/<role>/subagents/` — `subagent.yaml`, `prompt.md`, `tools.py`, `skills/` — plus its directory name in the parent's `subagents:` list. It appears on that agent's `task` tool automatically. |
+| Add a stage | A directory under `agents/` with the eight entries, one line in `agents/registry.py`, then a node, an edge and its name in `STAGES` in `graph.py`. |
+| Give a stage a review gate | Add `GATES[<role>] = "review_<x>"` in `graph.py` plus three lines in `build_flow`: `add_node(gate_node(...))`, the edge in, and `add_conditional_edges(..., gate_route(...))`. What is shown and what is editable come off the config. |
+| Change what a stage is told on a revision | Edit `review.revision_prompt` in `config.yaml`. |
 | Turn the gates off | `review.enabled: false`. The nodes stay wired and become no-ops. |
-| Use a different model for one stage | Add a `model:` block to that agent; it merges over the top-level one. |
+| Use a different model for one stage | Add a `model:` block to that agent's `agent.yaml`; it merges over the top-level one. |
 | Switch provider | One key: `model.provider`, or `MODEL_PROVIDER` in `.env`. |
 | Turn on tracing | `LANGSMITH_ENABLED=true` and `LANGSMITH_API_KEY` in `.env`. No code change. |
 
-Only two of those touch Python — adding a stage and adding a gate, both only
-`flow.py`. The other
-reasons to open `doc_comparer/` are a new graph shape (a branch, a loop, a
-fan-out — also `flow.py`), a new document format alongside PDFs (`corpus.py`), a
-third provider (`agent.py`), or a different way of watching a run
-(`renderer.py`).
+Most of those stay inside one agent's directory, which is the point of the
+layout. Only two reach the orchestration layer — adding a stage and adding a
+gate, both `graph.py` plus one line in `registry.py`. The other reasons to open
+the rest of the package are a new graph shape (a branch, a loop, a fan-out —
+also `graph.py`), a new document format alongside PDFs
+(`shared/tools/corpus.py`), a third provider (`harness/model.py`), or a
+different way of watching a run (`io/renderer.py`).

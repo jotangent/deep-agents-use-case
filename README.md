@@ -4,35 +4,54 @@ A small deep agent that reads a folder of related PDFs — policy frameworks,
 standards, guidance, papers — and writes a comparison report: where they agree,
 where they genuinely diverge, and what none of them address.
 
-**Behaviour is data; mechanism is code.** `agent_config.yaml` and `skills/` say
-what the agents do; the `doc_comparer` package says how they run. The one thing
-the package does name is the graph itself: `flow.py` wires the stages by hand,
-so the shape of the run is readable in one place. Everything inside a stage —
-prompts, skills, subagents, the reads/writes contract — is still config.
+**An agent is a directory.** Everything the `comparer` is — its prompts, its
+reads/writes globs, its skills, its tools, its subagent — lives in
+`src/doc_comparer/agents/comparer/`, and the `writer` has the identical file set
+beside it. The rest of the package is mechanism that names no agent. The one
+thing it does name is the graph itself: `graph.py` wires the stages by hand, so
+the shape of the run is readable in one place.
 
 ```
-agent_config.yaml   per-stage prompts, subagents, skills, limits       TUNE FREELY
-skills/             SKILL.md procedures, granted per agent               TUNE FREELY
-app.py              Streamlit front end — the one with the review gates  START HERE
-main.py             the same run as a terminal script, straight through
-mermaid.py          draw the flow from the config — .mmd, .png or .svg
-doc_comparer/
-  config.py         load the YAML, substitute ${VAR}, validate every reference
-  corpus.py         a folder of PDFs as pages in memory, and as agent tools
-  skills.py         the SKILL.md library, mounted per agent
-  renderer.py       the live view of stages, plans, tools and delegations
-  agent.py          model, tracing, build one agent by role, stream a graph
-  flow.py           the parent graph, wired by hand: ingest → comparer → writer,
-                    with a human review gate after each stage
-tests/              79 tests, no model or workspace
-ARCHITECTURE.md     every file, in detail
+config.yaml                model, docs, run, review, langsmith, question   TUNE FREELY
+apps/streamlit_app.py      Streamlit front end — the one with the gates     START HERE
+apps/cli.py                the same run as a terminal script, straight through
+src/doc_comparer/
+  agents/<name>/           ONE DIRECTORY PER AGENT                        TUNE FREELY
+    __init__.py            build(cfg, corpus, *, model, library)
+    agent.yaml             reads/writes globs, skills, subagent directories
+    prompt.md / task.md    the system prompt and the task prompt
+    tools.py               TOOLS — private to this agent
+    middleware.py          MIDDLEWARE — private to this agent
+    skills/                SKILL.md procedures only this agent uses
+    subagents/<name>/      subagent.yaml, prompt.md, tools.py, skills/
+  agents/registry.py       name -> build callable; how the graph finds them
+  harness/                 model, tracing, the skills library, streaming
+  shared/                  tools/corpus.py and the skills two agents both use
+  config.py                assemble config.yaml + every agent.yaml into one dict
+  state.py                 FlowState, the scratchpad reducer, the glob select
+  graph.py                 the parent graph, wired by hand: ingest → comparer →
+                           writer, with a human review gate after each stage
+  io/renderer.py           the live view of stages, plans, tools and delegations
+  io/mermaid.py            draw the flow from the config — .mmd, .png or .svg
+tests/                     82 tests, no model or workspace
+ARCHITECTURE.md            every file, in detail
 ```
+
+### Layout
+
+Three layers, and the directories say which is which:
+
+| Layer | Where | What it is |
+|---|---|---|
+| Runtime harness | `deepagents`, in the lockfile | The agent loop, the scratchpad, subagent delegation, `SkillsMiddleware`. Not ours. |
+| Per-agent harness | `agents/<name>/` | Everything one agent is. Same eight entries for every agent, whether or not each is used. |
+| Orchestration | `graph.py`, `state.py`, `harness/`, `apps/` | What runs the agents, in what order, and how you watch it. Names no agent. |
 
 ## The flow
 
 Deep agents run as nodes of a parent `StateGraph`, checkpointed in memory. The
-graph is written out in `build_flow()` in `flow.py`; each stage's behaviour
-comes from its entry in `agents:`:
+graph is written out in `build_flow()` in `graph.py`; each stage's behaviour
+comes from its own directory under `agents/`:
 
 ```
 START ─▶ ingest ─▶ comparer ─▶ review_compare ─▶ writer ─▶ review_report ─▶ END
@@ -53,12 +72,13 @@ review_report    human gate — the report is only written to disk past this one
 The two `review_*` nodes are the human gates. Each one pauses the run and shows
 you what the stage just wrote; you approve it, edit the files and approve, or
 send it back with comments and the same stage runs again. They are `enabled` in
-`agent_config.yaml` under `review:`, and only `app.py` honours them — see
+`config.yaml` under `review:`, and only the Streamlit app honours them — see
 [Reviewing as it goes](#reviewing-as-it-goes).
 
-`python mermaid.py --png` draws the same thing as a picture (`flow.png`);
-plain `python mermaid.py` writes the Mermaid source (`flow.mmd`), which renders
-in a ` ```mermaid ` fence on GitHub, on mermaid.live, or in a VS Code preview.
+`python -m doc_comparer.io.mermaid --png` draws the same thing as a picture
+(`flow.png`, at the repo root); with no flag it writes the Mermaid source
+(`flow.mmd`), which renders in a ` ```mermaid ` fence on GitHub, on
+mermaid.live, or in a VS Code preview.
 `ARCHITECTURE.md` embeds it. Either way it is generated from `STAGES` and the
 config, so it cannot drift from them — the `--png`/`--svg` path shells out to
 mermaid-cli and needs Node (`mmdc` if installed, otherwise `npx`); the `.mmd`
@@ -77,10 +97,15 @@ picks up after `compare` without re-reading a single PDF.
 ## Setup
 
 ```bash
-pip install -r requirements.txt
+pip install -e .            # or: uv pip install -e .
 cp .env.example .env        # then fill in your provider credentials
-streamlit run app.py
+streamlit run apps/streamlit_app.py
 ```
+
+The editable install is not optional: the package lives under `src/`, so
+`apps/cli.py` and `pytest` only find `doc_comparer` once it is installed. It
+also pulls in the dependencies; `requirements.txt` still pins the exact
+versions if you would rather install those first.
 
 Upload two or more related PDFs, review the corpus listing, and press **Compare
 documents** — it sits right under the upload, at the top of the page.
@@ -94,11 +119,11 @@ is on screen before anything happens, and you can still read what the comparer
 produced while the writer is working. After the last approval the finished
 COMPARISON.md appears underneath, rendered inline with a download button.
 
-The terminal version is still there — `python main.py` asks for a folder and
-writes `COMPARISON.md` next to itself. It runs **straight through**: it turns
-`review.enabled` off at startup, because a terminal script has nobody to ask and
-would otherwise hang on the first pause. Both drive the same `doc_comparer`
-package and the same `agent_config.yaml`.
+The terminal version is still there — `python apps/cli.py` asks for a folder
+and writes `COMPARISON.md` at the repo root. It runs **straight through**: it
+turns `review.enabled` off at startup, because a terminal script has nobody to
+ask and would otherwise hang on the first pause. Both drive the same
+`doc_comparer` package and the same config.
 
 `.env` is read automatically at startup (`load_config` calls `load_dotenv`), so
 nothing needs exporting. Anything already exported in your shell wins over the
@@ -143,7 +168,8 @@ A revision is not a fresh start. The stage is re-invoked with its own previous
 output seeded into the scratchpad — which matters most for the comparer, whose
 `reads` is empty, so without it the stage would be asked to fix a draft it could
 not see — and `review.revision_prompt` is prepended to its task prompt with your
-comments substituted in. Edit that prompt in the YAML like any other behaviour.
+comments substituted in. Edit that prompt in `config.yaml` like any other
+behaviour.
 
 Under the hood each gate is its own tiny node calling LangGraph's `interrupt()`.
 It is separate from the stage on purpose: LangGraph re-executes a node from the
@@ -152,20 +178,26 @@ the whole deep agent every time you pressed Approve.
 
 To turn the gates off entirely — for a scripted or unattended run — set
 `review.enabled: false`. The graph keeps both nodes; they simply return nothing
-and route straight on, which is the linear flow the tests and `main.py` use.
+and route straight on, which is the linear flow the tests and `apps/cli.py`
+use.
 
 ## Skills
 
 Long procedures — how to cite a page, how to triage a 200-page PDF, what a
-handoff must contain, how the report is structured — live in `skills/`, one
-folder per skill with a `SKILL.md`:
+handoff must contain, how the report is structured — live in a `skills/` folder,
+one folder per skill with a `SKILL.md`. **A skill lives with the agent that uses
+it**, and moves to `shared/skills/` only when a second agent package needs it:
 
 ```
-skills/evidence-citations/SKILL.md
-skills/document-triage/SKILL.md
-skills/handoff-notes/SKILL.md
-skills/comparison-report/SKILL.md
+src/doc_comparer/agents/comparer/skills/document-triage/SKILL.md
+src/doc_comparer/agents/comparer/skills/handoff-notes/SKILL.md
+src/doc_comparer/agents/writer/skills/comparison-report/SKILL.md
+src/doc_comparer/shared/skills/evidence-citations/SKILL.md   <- crosses agents
 ```
+
+`load_library()` merges every one of those roots. A skill name defined in two of
+them is a hard error naming both paths — silent shadowing is exactly the bug
+owning a skill per agent is meant to prevent.
 
 Each skill's **name and description** go into the system prompt of the agents
 granted it; the body is read on demand with `read_file`. That is progressive
@@ -186,30 +218,48 @@ Each is mounted into the scratchpad under its owner's namespace
 state still does not inherit the parent's grant. The mount is an input to a
 stage: it never crosses a stage boundary and never reaches a checkpoint.
 
-**To add one:** write `skills/<name>/SKILL.md` with `name` (matching the folder)
-and `description` in the frontmatter, then add `<name>` to an agent's or
-subagent's `skills:` list. A name that is not in the library is rejected when the
-config loads, not minutes into a paid run.
+**To add one:** write `agents/<agent>/skills/<name>/SKILL.md` with `name`
+(matching the folder) and `description` in the frontmatter, then add `<name>` to
+that agent's `agent.yaml` or a subagent's `subagent.yaml`. A name that is not in
+the library is rejected when the config loads, not minutes into a paid run.
 
 ## Adding a stage
 
-Two steps. First, define what the agent is, in `agent_config.yaml`:
+Three steps. First, a directory — the same eight entries every agent has:
 
-```yaml
-agents:
-  reviewer:
-    reads:  ["/COMPARISON.md", "/handoff.md"]
-    writes: ["/REVIEW.md"]
-    report: /REVIEW.md
-    skills: [evidence-citations]
-    subagents: []
-    system_prompt: |
-      You check the report's citations against the sources.
-    task_prompt: |
-      Review /COMPARISON.md and write /REVIEW.md.
+```
+src/doc_comparer/agents/reviewer/
+  __init__.py       build(cfg, corpus, *, model=None, library=None)
+  agent.yaml        reads: ["/COMPARISON.md", "/handoff.md"]
+                    writes: ["/REVIEW.md"]
+                    report: /REVIEW.md
+                    skills: [evidence-citations]
+                    subagents: []
+  prompt.md         You check the report's citations against the sources.
+  task.md           Review /COMPARISON.md and write /REVIEW.md.
+  tools.py          TOOLS: list = []          <- empty, not absent
+  middleware.py     MIDDLEWARE: list = []     <- empty, not absent
+  skills/           .gitkeep + README.md if it has none of its own
+  subagents/        .gitkeep + README.md if it spawns none
 ```
 
-Then wire it into the graph, in `doc_comparer/flow.py` — a node, an edge, and
+Copy `agents/writer/__init__.py` and change `ROLE`. The empty files are the
+point: a missing `tools.py` would make "does this agent have private tools?" a
+question you answer by grepping, and an empty `TOOLS` list makes it a file you
+open. `TOOLS: list = []` is also not the same as passing `tools=[]` — a subagent
+that omits `tools` inherits its parent's, including the scratchpad it writes
+notes to, so an empty list stays out of the spec entirely.
+
+Second, one line in `agents/registry.py`:
+
+```python
+from .reviewer import build as build_reviewer
+
+AGENTS = {"comparer": build_comparer, "writer": build_writer,
+          "reviewer": build_reviewer}
+```
+
+Third, wire it into the graph, in `doc_comparer/graph.py` — a node, an edge, and
 the name in `STAGES` so the breadcrumb, the banner and the diagram list it:
 
 ```python
@@ -271,26 +321,32 @@ Subagent runs nest automatically under the parent trace. Enabled without a key
 
 ### 2. YAML-defined agents and subagents
 
-`agent_config.yaml` holds an `agents:` map keyed by role — `comparer` and
-`writer` — each with its own `system_prompt`, `task_prompt`, `reads`/`writes`
-globs, `skills:`, an optional `model:` override, and its own `subagents:` list
-(`name`, `description`, `system_prompt`, `skills`). Plus the `question` the run
-starts from and every limit. `doc_comparer/config.py` only reads it. To change
-how a stage behaves — phases, report shape, how aggressively it delegates —
-edit the YAML.
+Each agent is a directory under `src/doc_comparer/agents/`, and its `agent.yaml`
+holds the contract: `reads`/`writes` globs, `skills:`, an optional `model:`
+override, and the directory names of its subagents. Its `prompt.md` and
+`task.md` hold the prose. Every subagent gets the same treatment one level down:
+`subagents/<dir>/subagent.yaml` (`name`, `description`, `skills`) plus its own
+`prompt.md`. The global `config.yaml` holds the `question` the run starts from
+and every limit.
 
-**Subagents belong to one agent.** They are written inline under the agent that
-spawns them, not in a shared pool other agents can draw from, so reading a
-stage's entry tells you everything it can delegate to. Adding one is appending
-to that agent's `subagents:` list; it shows up on that agent's `task` tool
-automatically. Two agents that want the same helper each declare it.
+`doc_comparer/config.py` only reads all of that, and merges it into one dict of
+exactly the shape the single YAML used to produce — `cfg["agents"]["comparer"]
+["system_prompt"]` and the rest are unchanged, so the graph, the diagram and
+both front ends never learned it had been split. To change how a stage behaves —
+phases, report shape, how aggressively it delegates — edit that agent's
+`prompt.md`.
 
-A per-agent `model:` override merges over the top-level `model:` block, so a
+**Subagents belong to one agent.** They live in that agent's `subagents/`
+folder, not in a shared pool other agents can draw from, so listing one
+directory tells you everything a stage can delegate to. Adding one is a new
+folder plus its name in the parent's `subagents:` list; it shows up on that
+agent's `task` tool automatically. Two agents that want the same helper each
+declare their own. The directory name is importable (`doc_analyst`) and
+`subagent.yaml`'s `name:` is what the model calls (`doc-analyst`) — the latter
+is authoritative.
+
+A per-agent `model:` override merges over `config.yaml`'s `model:` block, so a
 stage names only the keys it wants to change.
-
-Configs in the old single-agent shape (one top-level `system_prompt`, a flat
-`subagents:` list) still load — `_normalize()` lifts them into a single
-`comparer` that owns those subagents.
 
 ### 3. Databricks or Azure OpenAI
 
@@ -341,7 +397,7 @@ main context small. Toggle with `run.show_thinking`.
 
 ## How it works
 
-Four phases, defined in the YAML prompts and the skills they point at:
+Four phases, defined in each agent's `prompt.md` and the skills it points at:
 
 1. **Survey** — read the opening pages of each document, write `/survey.md`.
 2. **Frame** — derive 4–6 comparison questions from what was actually found,
@@ -353,8 +409,8 @@ Four phases, defined in the YAML prompts and the skills they point at:
 
 ### Evidence rules
 
-The full rules are in `skills/evidence-citations/SKILL.md`, read by the writer
-and by each analyst. In short: every claim cites document and page
+The full rules are in `shared/skills/evidence-citations/SKILL.md`, read by the
+writer and by each analyst. In short: every claim cites document and page
 (`NIST-AI-RMF p.14`), never cite a page you have not opened, and unverifiable
 claims are prefixed `UNVERIFIED:`. The rule that matters most:
 
@@ -369,11 +425,17 @@ claims are prefixed `UNVERIFIED:`. The rule that matters most:
 pytest -q
 ```
 
-The corpus tests read PDFs from a `docs/` folder next to `main.py` and skip if
+```
+tests/unit/     the config loader, the corpus, the skills library
+tests/agents/   one file per agent — what it is built with, what it can see
+tests/graph/    the stage contract, resuming, and the review gates
+```
+
+The corpus tests read PDFs from a `docs/` folder at the repo root and skip if
 it's empty — drop a couple of PDFs there if you want them to run. Everything
 else needs no model, workspace or network.
 
-**Verified** — 79 tests: config validation and env substitution, both provider
+**Verified** — 82 tests: config validation and env substitution, both provider
 branches configured, PDF extraction with page-accurate citations, truncation
 messages, name resolution, tools returning errors as text rather than raising,
 the reads/writes stage contract, **resuming a failed write stage without
@@ -384,7 +446,7 @@ real graph** with a scripted model: real deepagents middleware, real LangGraph,
 real tools, including a bad document name surfacing as an error line instead of
 killing the run.
 
-The review gates get their own file (`tests/test_review.py`, 12 tests): that the
+The review gates get their own file (`tests/graph/test_review.py`, 12 tests): that the
 flow actually pauses, that the payload offers exactly the files the next stage
 reads, and that each of the three answers lands where it says it does — approve
 runs the writer, an edit reaches the writer's scratchpad, revise re-runs the
@@ -408,9 +470,11 @@ Pinned against deepagents 0.7.8 / langchain 1.3.17 / langgraph 1.2.11.
   `deepagents`. A test guards against it being removed.
 - **Subagents need `system_prompt`**, not `prompt`, in 0.7.x.
 - **Subagents get no `tools` key on purpose** — omitting it makes them inherit
-  the parent's tools, including the scratchpad they need to write notes to.
-- **`recursion_limit` defaults to 25**, far too low here. Set to 200 in the
-  YAML.
+  the parent's tools, including the scratchpad they need to write notes to. A
+  subagent's `tools.py` therefore has to be checked for emptiness before the key
+  is set, not passed through as `tools=[]`.
+- **`recursion_limit` defaults to 25**, far too low here. Set to 200 in
+  `config.yaml`.
 - **Skills are read back out of the backend.** `create_deep_agent(skills=[...])`
   takes *source paths*, not content, and `SkillsMiddleware` re-parses each
   `SKILL.md`'s frontmatter from the backend to build the prompt list. With the
